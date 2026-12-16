@@ -338,7 +338,17 @@ only — edits to it don't flow back to the servos.
 
 ### Google Drive sync
 If `rclone` is configured with a `gdrive:` remote, recordings are automatically
-uploaded after each save and synced on startup/playback.
+uploaded after each save. The remote points at the **`blobfiles`** folder in John's Drive;
+check with `rclone lsf gdrive: | head` on the Pi.
+
+Drive → Pi:
+- **SET on the PLAY name** first fetches any matching file from Drive (8 s timeout, only
+  files that changed), then loads it — so a file edited or added in Drive is playable as
+  soon as Drive has saved it. If the network is down it loads the local copy instead.
+- Everything is also pulled at startup, every 5 minutes, and on PLAY with nothing loaded.
+- A recording already loaded stays in memory: after editing it in Drive, press SET again
+  before PLAY.
+- Files deleted in Drive are not deleted on the Pi (`rclone copy`, not `sync`).
 
 ---
 
@@ -438,7 +448,7 @@ sent, so recordings made before a direction change still play the old way.
 
 ---
 
-## Known gaps (as of 2026-11-15)
+## Known gaps (as of 2026-12-15)
 
 Found by reading the code; none are fixed yet.
 
@@ -456,4 +466,10 @@ Found by reading the code; none are fixed yet.
 - **Named recordings are invisible to two fallbacks.** `load_latest()` (PLAY with nothing
   loaded) and the Pi keyboard `[L]` picker only look at `blob_*.mid`, so a fresh boot +
   PLAY picks the newest *timestamped* file, not `latest.mid` or a named one.
+- **No file list on the iPad.** TouchOSC can't show which recordings exist; type a name
+  (prefix or any part of it) into the PLAY field and press SET — it shows the matched name, or
+  `?name` if nothing matched. The only browser is the Pi keyboard `[L]` picker. Planned: ◀ / ▶
+  buttons beside PLAY that step through recordings, newest first.
+- **Drive fetch-on-SET not yet deployed** (2026-12-15): committed but the Pi was offline; deploy
+  per "Deploy" and check `rclone lsf gdrive: | head`.
 - **OSC peers are never forgotten** — every IP that ever sent OSC keeps getting feedback.

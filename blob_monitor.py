@@ -297,7 +297,9 @@ class BlobMonitor:
         if path == '/blob/play/filename' and args:
             name = _strip_mid(str(args[0]).strip())
             if name:
-                self._load_by_name(name)
+                # background: a slow Drive fetch must never stall OSC/servo handling
+                threading.Thread(target=self._fetch_then_load, args=(name,),
+                                 daemon=True).start()
             return
 
         if path.startswith('/blob/cc/'):
@@ -866,6 +868,29 @@ class BlobMonitor:
             break
 
     # ── File I/O ───────────────────────────────────────────────────────────
+
+    def _gdrive_fetch(self, name, timeout=8):
+        """Pull the Drive copy of any recording matching `name` (edited in Drive?)
+        into REC_DIR before loading. Best effort: on timeout / no network the
+        local copy is used. rclone copies only files whose size/mtime differ."""
+        if not shutil.which("rclone"):
+            return
+        frag = name.lower().replace(' ', '_')
+        cmd = ["rclone", "copy", "gdrive:", str(REC_DIR), "--max-depth", "1", "--ignore-case"]
+        if not re.search(r'[*?\[\]{}\\]', frag):   # glob chars → just fetch everything
+            cmd += ["--include", f"*{frag}*.mid"]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            with self.lock:
+                self._sep("← Drive: checked" if r.returncode == 0
+                          else f"Drive err: {r.stderr.strip()[:50]}")
+        except Exception as e:
+            with self.lock:
+                self._sep(f"Drive skip ({type(e).__name__}) — using local copy")
+
+    def _fetch_then_load(self, name):
+        self._gdrive_fetch(name)
+        self._load_by_name(name)
 
     def _load_by_name(self, name):
         """Load a recording by name fragment (case-insensitive prefix/substring match)."""

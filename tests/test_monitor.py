@@ -91,4 +91,36 @@ assert m3._out_link_dropped() is False
 bm.subprocess.run=_acon(ACON % "")
 assert m3._out_link_dropped() is True
 bm.subprocess.run,bm.os.getpid,bm.shutil.which=o_run,o_pid,o_which
+# SET (play filename) pulls the edited copy from Drive first, then loads it
+def _mkmid(path, val):
+    mf=mido.MidiFile(); tr=mido.MidiTrack(); mf.tracks.append(tr)
+    tr.append(mido.Message('control_change', channel=0, control=16, value=val, time=0))
+    tr.append(mido.Message('control_change', channel=0, control=16, value=64, time=480))
+    mf.save(str(path))
+_mkmid(tmp/"bens_spiral.mid", 10)                 # stale local copy
+calls=[]
+def _drive(cmd, **k):
+    calls.append(cmd); _mkmid(tmp/"bens_spiral.mid", 99)   # "download" the edited one
+    r=_R(); r.returncode=0; r.stderr=""; return r
+o_run,o_which=bm.subprocess.run,bm.shutil.which
+bm.subprocess.run=_drive; bm.shutil.which=lambda x:"/usr/bin/rclone"
+m4=make(); m4._fetch_then_load("Spiral")
+assert calls and calls[0][:4]==["rclone","copy","gdrive:",str(tmp)], calls
+assert "--include" in calls[0] and "*spiral*.mid" in calls[0], calls
+assert m4.filename.endswith("bens_spiral.mid") and any(e["val"]==99 for e in m4.events), m4.events
+# Drive unreachable: falls back to the local copy, still loads
+def _slow(cmd, **k): raise bm.subprocess.TimeoutExpired(cmd, 8)
+bm.subprocess.run=_slow
+m5=make(); m5._fetch_then_load("bens_spiral")
+assert m5.filename.endswith("bens_spiral.mid") and m5.events, "offline fallback"
+# OSC SET must not block: handler only starts a thread
+bm.subprocess.run=lambda *a,**k: time.sleep(1)
+def _oscs(addr, sval):
+    pad=lambda b: b+b"\0"*(4-len(b)%4)
+    return pad(addr.encode())+pad(b",s")+pad(sval.encode())
+m6=make(); m6._send_osc_string=lambda *a: None; t0=time.time()
+m6._osc_handle(_oscs("/blob/play/filename","bens_spiral"), "10.0.0.9")
+assert time.time()-t0 < 0.2, "OSC handler blocked on Drive"
+time.sleep(1.3); assert m6.filename.endswith("bens_spiral.mid"), "loaded after fetch"
+bm.subprocess.run,bm.shutil.which=o_run,o_which
 print("ALL MONITOR TESTS PASSED")
