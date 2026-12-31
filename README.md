@@ -503,6 +503,4 @@ Found by reading the code; none are fixed yet.
   `?name` if nothing matched. The only browser is the Pi keyboard `[L]` picker (on the Mac,
   `tools/blob_editor.html` lists the Drive folder). Planned: ◀ / ▶
   buttons beside PLAY that step through recordings, newest first.
-- **Drive fetch-on-SET not yet deployed** (2026-12-15): committed but the Pi was offline; deploy
-  per "Deploy" and check `rclone lsf gdrive: | head`.
 - **OSC peers are never forgotten** — every IP that ever sent OSC keeps getting feedback.
