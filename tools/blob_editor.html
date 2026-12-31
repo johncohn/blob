@@ -122,8 +122,9 @@
   Click lane names to limit Clear / Set / Copy / moving to those lanes (none picked = all).
   <b>Lanes ▾</b> shows or hides lanes (hidden lanes are still saved).
   <h4>Make a servo start or stop at a different time</h4>
-  Click its name, select a little either side of where it starts (or stops), then drag the
-  selection or use the arrow keys. Or select the time it should be still and press <b>Stop servos</b>.
+  Point at the vertical jump where it starts or stops (cursor ↔) and drag it left or right; a
+  quick finger move made of several events moves together. Or select a little either side of
+  it and drag the selection / use the arrow keys. Drag the edge of a selection to resize it. Or select the time it should be still and press <b>Stop servos</b>.
   Cut time and Paste insert always shift every lane so they stay in step.
   If you copy one lane and pick one other lane, Paste puts it on that lane.
   <b>Recent ▾</b> re-opens folders and files from earlier visits (Chrome asks once to allow access again).
@@ -371,7 +372,22 @@ var BlobCore = (function () {
     return head.concat(mid, tail);
   }
 
-  return { TPS: TPS, EPS: EPS, moveRange: moveRange, parseMidi: parseMidi, writeMidi: writeMidi, valueAt: valueAt,
+  // The run of events around idx whose neighbours are within `gap` seconds (one finger move).
+  function findCluster(arr, idx, gap) {
+    var lo = idx, hi = idx;
+    while (lo > 0 && arr[lo].t - arr[lo - 1].t <= gap) lo--;
+    while (hi + 1 < arr.length && arr[hi + 1].t - arr[hi].t <= gap) hi++;
+    return [lo, hi];
+  }
+  // Shift events lo..hi by dt without passing their neighbours. Returns {arr, dt} (dt as clamped).
+  function shiftEvents(arr, lo, hi, dt) {
+    var min = lo > 0 ? arr[lo - 1].t - arr[lo].t + EPS : -arr[lo].t;
+    var max = hi + 1 < arr.length ? arr[hi + 1].t - arr[hi].t - EPS : Infinity;
+    dt = Math.max(min, Math.min(max, dt));
+    return { arr: arr.map(function (e, k) { return k >= lo && k <= hi ? { t: e.t + dt, v: e.v } : { t: e.t, v: e.v }; }), dt: dt };
+  }
+
+  return { TPS: TPS, EPS: EPS, moveRange: moveRange, findCluster: findCluster, shiftEvents: shiftEvents, parseMidi: parseMidi, writeMidi: writeMidi, valueAt: valueAt,
            valueBefore: valueBefore, lowerBound: lowerBound, replaceRange: replaceRange,
            clearRange: clearRange, setRange: setRange, applyStroke: applyStroke, sampleStroke: sampleStroke,
            cutTime: cutTime, copyRange: copyRange, insertClip: insertClip, pasteOver: pasteOver,
@@ -503,7 +519,7 @@ function draw() {
     ctx.strokeStyle = color || '#e6e9ee'; ctx.lineWidth = 1.3; ctx.stroke(); ctx.lineWidth = 1;
     // dots when zoomed in enough to grab them
     const a = C.lowerBound(arr, tA, false), b = C.lowerBound(arr, tB, true);
-    if (b - a > 0 && plotW() / (b - a) > 5) {
+    if (dotsVisible(cc)) {
       for (let j = a; j < b; j++) {
         const pt = S.point && S.point.cc === cc && S.point.idx === j;
         ctx.fillStyle = pt ? '#ffffff' : (color || '#e6e9ee');
@@ -888,8 +904,15 @@ function deletePoint() {
 // ── mouse ─────────────────────────────────────────────────────────────────────
 function pos(e) { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
 
+// Dots are drawn (and grabbable) only when zoomed in enough to tell them apart.
+function dotsVisible(cc) {
+  const arr = S.lanes[cc] || [];
+  const n = C.lowerBound(arr, x2t(W), true) - C.lowerBound(arr, x2t(LABEL_W), false);
+  return n > 0 && plotW() / n > 5;
+}
 function hitPoint(i, x, y) {
   const cc = S.shown[i], arr = S.lanes[cc] || [];
+  if (!dotsVisible(cc)) return null;
   const a = C.lowerBound(arr, x2t(x - 7), false), b = C.lowerBound(arr, x2t(x + 7), true);
   let best = null, bd = 1e9;
   for (let j = a; j < b; j++) {
@@ -897,6 +920,27 @@ function hitPoint(i, x, y) {
     if (d < bd && Math.abs(dy) <= 8) { bd = d; best = j; }
   }
   return best === null ? null : { cc, idx: best };
+}
+
+// The vertical jump drawn at an event (from the previous value to this one).
+function hitEdge(i, x, y) {
+  const cc = S.shown[i], arr = S.lanes[cc] || [];
+  const a = C.lowerBound(arr, x2t(x - 5), false), b = C.lowerBound(arr, x2t(x + 5), true);
+  let best = null, bd = 1e9;
+  for (let j = Math.max(1, a); j < b; j++) {
+    const y1 = v2y(i, arr[j - 1].v), y2 = v2y(i, arr[j].v);
+    if (y < Math.min(y1, y2) - 4 || y > Math.max(y1, y2) + 4) continue;
+    const dx = Math.abs(t2x(arr[j].t) - x);
+    if (dx < bd) { bd = dx; best = j; }
+  }
+  return best === null ? null : { cc, idx: best };
+}
+function hitSelEdge(cc, x) {
+  const r = selRange();
+  if (!r || r[1] <= r[0] || (S.laneSel.size && !S.laneSel.has(cc))) return null;
+  if (Math.abs(x - t2x(r[0])) <= 5) return 'a0';
+  if (Math.abs(x - t2x(r[1])) <= 5) return 'a1';
+  return null;
 }
 
 cv.addEventListener('mousedown', e => {
@@ -916,6 +960,19 @@ cv.addEventListener('mousedown', e => {
     const hp = hitPoint(i, p.x, p.y);
     if (hp) { S.point = hp; pushUndo(); S.drag = { kind: 'point', i, shift: e.shiftKey, moved: false }; draw(); return; }
     S.point = null;
+    const se = hitSelEdge(cc, p.x);
+    if (se) {
+      const r0 = selRange(); S.sel = se === 'a0' ? { a: r0[1], b: r0[0] } : { a: r0[0], b: r0[1] };
+      S.drag = { kind: 'sel', x0: -999 }; return;            // keep the far end, drag this one
+    }
+    const he = hitEdge(i, p.x, p.y);
+    if (he) {
+      const arr = S.lanes[cc];
+      const [lo, hi] = C.findCluster(arr, he.idx, 6 / S.view.pps);
+      pushUndo();
+      S.drag = { kind: 'edge', cc, lo, hi, base: arr.map(q => ({ t: q.t, v: q.v })), t0: t, x0: p.x, moved: false };
+      cv.style.cursor = 'ew-resize'; return;
+    }
     const r = selRange();
     if (r && r[1] > r[0] && t >= r[0] && t <= r[1] && (S.laneSel.size === 0 || S.laneSel.has(cc))) {
       pushUndo();
@@ -946,13 +1003,19 @@ window.addEventListener('mousemove', e => {
     if (S.tool === 'sel' && i >= 0 && p.x >= LABEL_W) {
       const r = selRange(), t = x2t(p.x), cc = S.shown[i];
       const inSel = r && r[1] > r[0] && t >= r[0] && t <= r[1] && (S.laneSel.size === 0 || S.laneSel.has(cc));
-      cv.style.cursor = hitPoint(i, p.x, p.y) ? 'grab' : inSel ? 'ew-resize' : 'default';
+      cv.style.cursor = hitPoint(i, p.x, p.y) ? 'grab'
+        : (hitSelEdge(cc, p.x) || hitEdge(i, p.x, p.y)) ? 'ew-resize' : inSel ? 'move' : 'default';
     }
     return;
   }
   const t = Math.max(0, x2t(p.x));
   if (d.kind === 'playhead') { S.playhead = t; refreshUI(); }
   else if (d.kind === 'sel') { S.sel.b = t; refreshUI(); }
+  else if (d.kind === 'edge') {
+    const res = C.shiftEvents(d.base, d.lo, d.hi, x2t(p.x) - d.t0);
+    S.lanes[d.cc] = res.arr; d.moved = Math.abs(p.x - d.x0) >= 2; S.dirty = true;
+    $('fVal').innerHTML = '<b>' + laneName(d.cc) + '</b> edge ' + (res.dt >= 0 ? '+' : '') + res.dt.toFixed(2) + ' s → ' + fmtT(res.arr[d.lo].t, 2);
+  }
   else if (d.kind === 'move') {
     const dt = Math.max(-d.r[0], x2t(p.x) - d.t0);
     applyMove(d.base, d.r, d.ccs, dt); d.moved = Math.abs(p.x - d.x0) >= 2;
@@ -977,7 +1040,10 @@ window.addEventListener('mousemove', e => {
 window.addEventListener('mouseup', e => {
   const d = S.drag; if (!d) return;
   S.drag = null;
-  if (d.kind === 'move') {
+  if (d.kind === 'edge') {
+    cv.style.cursor = 'default';
+    if (!d.moved) { S.undo.pop(); S.lanes[d.cc] = d.base; } else { markDirty(); return; }
+  } else if (d.kind === 'move') {
     cv.style.cursor = 'default';
     if (!d.moved) { S.undo.pop(); S.lanes = d.base; S.sel = null; S.playhead = Math.max(0, x2t(pos(e).x)); }
     else { markDirty(); return; }

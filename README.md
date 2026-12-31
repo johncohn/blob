@@ -341,7 +341,9 @@ Safari/Firefox can open a file but can't save in place — Save downloads a copy
    lanes are drawn around the dashed 64 = stopped line: green above, orange below.
 3. Scroll/swipe to move in time, ⌘-scroll or pinch to zoom, **F** fits, click the ruler to
    move the playhead, **Space** runs the playhead in real time (no sound).
-4. Tools: **Select** (drag a time range across lanes; drag dots; double-click adds one),
+4. To make a servo start or stop earlier/later, point at the vertical jump (cursor ↔) and
+   drag it sideways. Tools: **Select** (drag a time range across lanes, drag inside it to
+   move it, drag its edges to resize; drag dots when zoomed in; double-click adds one),
    **Draw** freehand and **Line** ramps inside a lane. After any edit the lane returns to
    what it was doing, so nothing later in the recording changes; servo values within 2 of
    64 snap to stop. Range commands: Clear, Set value, Stop servos, Cut time (all lanes),

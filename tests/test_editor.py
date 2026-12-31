@@ -84,6 +84,13 @@ assert.deepStrictEqual(vals(stopEarly),[[0,64],[10,90],[10.1,110],[10.2,120],[14
 let past=C.moveRange(S,9.9,10.3,15);                // start dragged past the old stop: runs, then stops
 assert.strictEqual(C.valueAt(past,19),64); assert.strictEqual(C.valueAt(past,25.3),120);
 assert.strictEqual(C.valueAt(past,26),64);
+// edge drag: the 3-event start ramp is one cluster; shifting it can't pass its neighbours
+assert.deepStrictEqual(C.findCluster(S,2,0.15),[1,3]);
+let sh=C.shiftEvents(S,1,3,4);
+assert.deepStrictEqual(vals(sh.arr),[[0,64],[14,90],[14.1,110],[14.2,120],[20,64]]);
+let clamp=C.shiftEvents(S,1,3,50);                   // stops just before the stop event
+assert.ok(clamp.arr[3].t<20 && clamp.arr[3].t>19.99, clamp.arr[3].t);
+assert.strictEqual(C.shiftEvents(S,1,3,-50).arr[1].t>0,true);
 console.log('ok');
 """), end="")
 print("ALL EDITOR TESTS PASSED")
