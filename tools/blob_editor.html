@@ -131,7 +131,8 @@
   if a jump has stray dots that get left behind.<br>
   <b>Tidy</b> (<kbd>T</kbd>) does that clean-up everywhere at once: every quick run of dots becomes one step
   (in the selection, or the whole recording; picked lanes, or all servo lanes). Runs that end where
-  they started are removed. Runs longer than 4 × Group (2 s) are slow moves and are left alone. Or select a little either side of
+  they started are removed. Tidy uses exactly the same groups as the yellow box: if it would
+  move together, Tidy makes it one step. Or select a little either side of
   it and drag the selection / use the arrow keys. Drag the edge of a selection to resize it.
   <h4>Change a speed</h4>
   Point at a flat part of the line (cursor ↕) and drag it up or down. On servo lanes, distance
@@ -944,7 +945,7 @@ function cmdTidy() {
   const ccs = S.laneSel.size ? scopeCCs() : S.shown.filter(cc => laneKind(cc) === 'servo');
   const before = snapshot(); let runs = 0;
   const next = C.cloneLanes(S.lanes);
-  ccs.forEach(cc => { if (next[cc]) { const o = C.tidy(next[cc], t0, t1, GROUP_S, maxRun()); next[cc] = o.arr; runs += o.runs; } });
+  ccs.forEach(cc => { if (next[cc]) { const o = C.tidy(next[cc], t0, t1, groupGap()); next[cc] = o.arr; runs += o.runs; } });
   if (!runs) { flash('Nothing to tidy' + (whole ? '' : ' in the selection')); return; }
   S.undo.push(before); S.redo = []; S.lanes = next; markDirty();
   flash('Tidied ' + runs + ' edge' + (runs > 1 ? 's' : '') + ' in ' + ccs.length + ' lane' + (ccs.length > 1 ? 's' : '') + (whole ? '' : ' (selection)'));
@@ -957,10 +958,11 @@ function deletePoint() {
 // ── mouse ─────────────────────────────────────────────────────────────────────
 function pos(e) { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
 
-// Dots closer together than the "Group" time (or 6 px on screen) move together as one edge.
+// Dots closer together than the "Group" time move together as one edge.
 let GROUP_S = +(localStorage.getItem('blobGroupGap') || 0.5);
-function groupGap() { return Math.max(GROUP_S, 6 / S.view.pps); }
-function maxRun() { return Math.max(1, 4 * GROUP_S); }   // longer runs are deliberate slow moves
+// One rule for "these dots are one edge", used by the yellow box, edge drags and Tidy alike:
+// neighbours closer than Group seconds, at any zoom.
+function groupGap() { return GROUP_S; }
 
 // Before dragging an edge, collapse its group into one clean step (start time, final value).
 // If the group ends where it started (it would vanish), keep it as is and move it whole.
@@ -969,7 +971,7 @@ function tidyGroup(arr, idx) {
   const copy = arr.map(q => ({ t: q.t, v: q.v }));
   if (hi === lo) return { base: copy, lo, hi };
   const before = lo > 0 ? arr[lo - 1].v : null;
-  if (arr[hi].v === before || arr[hi].t - arr[lo].t > maxRun()) return { base: copy, lo, hi };
+  if (arr[hi].v === before) return { base: copy, lo, hi };
   copy.splice(lo, hi - lo + 1, { t: arr[lo].t, v: arr[hi].v });
   return { base: copy, lo, hi: lo };
 }
