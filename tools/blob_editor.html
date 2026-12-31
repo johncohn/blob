@@ -1052,15 +1052,26 @@ window.addEventListener('mousemove', e => {
     const dt = Math.max(-d.r[0], x2t(p.x) - d.t0);
     applyMove(d.base, d.r, d.ccs, dt); d.moved = Math.abs(p.x - d.x0) >= 2;
   }
-  else if (d.kind === 'point' && !d.moved && !d.shift && Math.abs(p.x - d.x0) > 3 && Math.abs(p.x - d.x0) > Math.abs(p.y - d.y0)) {
-    // Sideways drag on a dot that's part of a jump (several dots close together in time):
-    // move the whole edge instead of the single dot.
-    const cc = S.point.cc, [lo, hi] = C.findCluster(d.base, S.point.idx, 6 / S.view.pps);
-    if (hi > lo) {
-      Object.assign(d, { kind: 'edge', cc, lo, hi, moved: false });
-      S.lanes[cc] = d.base.map(q => ({ t: q.t, v: q.v })); S.point = null;
-      cv.style.cursor = 'ew-resize';
+  else if (d.kind === 'point' && !d.decided) {
+    // Wait until the pointer has moved a few pixels, then decide by direction:
+    // sideways on a dot that's part of a jump (several dots close in time) moves the whole edge;
+    // otherwise it's a single-dot drag.
+    const dx = Math.abs(p.x - d.x0), dy = Math.abs(p.y - d.y0);
+    if (dx < 4 && dy < 4) return;
+    d.decided = true;
+    if (!d.shift && dx > dy) {
+      const cc = S.point.cc, [lo, hi] = C.findCluster(d.base, S.point.idx, 6 / S.view.pps);
+      if (hi > lo) {
+        Object.assign(d, { kind: 'edge', cc, lo, hi, moved: false });
+        S.lanes[cc] = d.base.map(q => ({ t: q.t, v: q.v })); S.point = null;
+        cv.style.cursor = 'ew-resize';
+      }
     }
+  }
+  if (d.kind === 'edge' && d.decided) {
+    const res = C.shiftEvents(d.base, d.lo, d.hi, x2t(p.x) - d.t0);
+    S.lanes[d.cc] = res.arr; d.moved = true; S.dirty = true;
+    $('fVal').innerHTML = '<b>' + laneName(d.cc) + '</b> edge ' + (res.dt >= 0 ? '+' : '') + res.dt.toFixed(2) + ' s → ' + fmtT(res.arr[d.lo].t, 2);
   }
   if (d.kind === 'point') {
     const arr = S.lanes[S.point.cc], k = S.point.idx;
