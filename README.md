@@ -342,7 +342,8 @@ Safari/Firefox can open a file but can't save in place — Save downloads a copy
 3. Scroll/swipe to move in time, ⌘-scroll or pinch to zoom, **F** fits, click the ruler to
    move the playhead, **Space** runs the playhead in real time (no sound).
 4. To make a servo start or stop earlier/later, point at the vertical jump (cursor ↔) and
-   drag it sideways. Tools: **Select** (drag a time range across lanes, drag inside it to
+   drag it sideways. To change a speed, point at a flat part of the line (cursor ↕) and drag
+   it up or down (distance from the dashed line = speed). Tools: **Select** (drag a time range across lanes, drag inside it to
    move it, drag its edges to resize; drag dots when zoomed in; double-click adds one),
    **Draw** freehand and **Line** ramps inside a lane. After any edit the lane returns to
    what it was doing, so nothing later in the recording changes; servo values within 2 of
