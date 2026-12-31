@@ -338,7 +338,8 @@ Safari/Firefox can open a file but can't save in place — Save downloads a copy
    dropping a `.mid` on the page also works. **Recent ▾** re-opens folders and files from
    earlier visits (Chrome asks once per visit to allow access again).
 2. Each controller is a lane labelled like the iPad (1 NW … 9 SE, BLOW HI, RATE, …). Servo
-   lanes are drawn around the dashed 64 = stopped line: green above, orange below.
+   lanes are drawn around the dashed 64 = stopped line: orange above (values under 64),
+   green below (values over 64).
 3. Scroll/swipe to move in time, ⌘-scroll or pinch to zoom, **F** fits, click the ruler to
    move the playhead, **Space** runs the playhead in real time (no sound).
 4. To make a servo start or stop earlier/later, point at the vertical jump (cursor ↔) and

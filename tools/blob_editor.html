@@ -109,7 +109,7 @@
 <div id="recentPanel"></div>
 <div id="help">
   <b>Blob recording editor</b> — each lane is one controller, drawn as the value it holds over time.
-  Servo lanes: <span style="color:var(--out)">above the line</span> / <span style="color:var(--in)">below the line</span> are the two directions, the dashed line is 64 = stopped.
+  Servo lanes: <span style="color:var(--in)">above the line</span> (values below 64) / <span style="color:var(--out)">below the line</span> (above 64) are the two directions, the dashed line is 64 = stopped.
   <h4>Look around</h4>
   Scroll / two-finger swipe: move in time · <kbd>⌘</kbd>+scroll or pinch: zoom · <kbd>F</kbd> fit ·
   click the ruler to move the playhead · <kbd>Space</kbd> play.
@@ -443,8 +443,10 @@ const plotW = () => Math.max(50, W - LABEL_W);
 const t2x = t => LABEL_W + (t - S.view.t0) * S.view.pps;
 const x2t = x => S.view.t0 + (x - LABEL_W) / S.view.pps;
 const laneTop = i => RULER_H + i * laneH;
-const v2y = (i, v) => laneTop(i) + laneH - 5 - (v / 127) * (laneH - 10);
-const y2v = (i, y) => (laneTop(i) + laneH - 5 - y) / (laneH - 10) * 127;
+// Servo lanes are drawn upside down (values above 64 below the dashed line); the file is unchanged.
+const flipped = i => laneKind(S.shown[i]) === 'servo';
+const v2y = (i, v) => laneTop(i) + laneH - 5 - ((flipped(i) ? 127 - v : v) / 127) * (laneH - 10);
+const y2v = (i, y) => { const v = (laneTop(i) + laneH - 5 - y) / (laneH - 10) * 127; return flipped(i) ? 127 - v : v; };
 const laneAt = y => { const i = Math.floor((y - RULER_H) / laneH); return (y >= RULER_H && i < S.shown.length) ? i : -1; };
 
 function fmtT(t, prec) {
@@ -1031,7 +1033,7 @@ window.addEventListener('mousemove', e => {
   if (d.kind === 'playhead') { S.playhead = t; refreshUI(); }
   else if (d.kind === 'sel') { S.sel.b = t; refreshUI(); }
   else if (d.kind === 'level') {
-    const v = snapV(d.cc, d.v0 + (d.y0 - p.y) / (laneH - 10) * 127);
+    const v = snapV(d.cc, d.v0 + y2v(d.i, p.y) - y2v(d.i, d.y0));
     S.lanes[d.cc][d.idx].v = v; d.moved = d.moved || Math.abs(p.y - d.y0) >= 2; S.dirty = true;
     const sp = laneKind(d.cc) === 'servo' ? (v === 64 ? ' (stopped)' : ' (speed ' + Math.abs(v - 64) + (v > 64 ? ', green' : ', orange') + ')') : '';
     $('fVal').innerHTML = '<b>' + laneName(d.cc) + '</b> = <b>' + v + '</b>' + sp;
