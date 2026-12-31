@@ -21,6 +21,9 @@ Kinetic art piece: iPad TouchOSC → Pi Zero 2 W (`blob_monitor.py`) → Feather
   matching `~/alia_blinky-main/fantest`) and vent solenoid (D6) from
   CCs 32-35/38/41/42. Build check:
   `arduino-cli compile -b adafruit:samd:adafruit_feather_m4_can benmidi_v7`.
+- `tools/blob_editor.html` — Mac/Chrome recording editor. Pure MIDI/edit code lives in the
+  `<script id="blob-core">` block (tested by `tests/test_editor.py` via node); it must write
+  files exactly as `events_to_midi` does. Lane names follow the compass surface.
 - Pi `ENV_CCS` in blob_monitor: snapshot at t=0 of each recording, re-sent on M4 reconnect.
 - `benmidi_v7/{README,TOUCHOSC,RECORDING_SETUP}.md`, `midi_session.py`,
   `midi_led_router.py`, `blob_surface.tosc` are historical (Twister/Mac era).
@@ -48,7 +51,8 @@ Kinetic art piece: iPad TouchOSC → Pi Zero 2 W (`blob_monitor.py`) → Feather
   with `uf2conv.py -c -b 0x4000 -f 0x55114460` (in the rp2040 core's tools dir) and `cp`
   the .uf2 onto the drive. Steps in README "Feather firmware".
 - `tests/run.sh` — host-side checks, no hardware: firmware logic compiled against mocks
-  (`tests/firmware/`), blob_monitor with fake MIDI ports (`tests/test_monitor.py`), and an
+  (`tests/firmware/`), blob_monitor with fake MIDI ports (`tests/test_monitor.py`), the
+  editor round trip (`tests/test_editor.py`, needs node), and an
   arduino-cli build. Run it after any change. Real verification still needs the Pi + iPad +
   Feather powered on.
 - Repo is **public** on GitHub (`johncohn/blob`) — never commit passwords/IPs beyond

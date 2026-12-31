@@ -29,6 +29,7 @@ iPad (TouchOSC)
 blob_monitor.py              Main Pi service — MIDI/OSC hub, recording, playback
 monitor.sh                   Launcher used on the Pi (port-name hints for blob_monitor)
 midi_preview.py              Make a recording audible/visible in GarageBand
+tools/blob_editor.html       View and edit recordings in Chrome (see "Editing a recording")
 blob_surface_compass.tosc    TouchOSC layout (compass layout — the only active one)
 blob_surface.tosc            Old grid layout (superseded; `touchosc_gen.py` without --compass)
 benmidi_v7/
@@ -325,6 +326,30 @@ so you can press PLAY immediately without retyping.
 [Q]   Quit
 ```
 
+### Editing a recording (tools/blob_editor.html)
+A single-page editor that runs in Chrome; nothing to install, nothing leaves the Mac.
+```bash
+open -a "Google Chrome" tools/blob_editor.html
+```
+1. **Open folder** → Google Drive › My Drive › **blobfiles** (needs Google Drive for desktop
+   signed in). Recordings are listed newest first; click one to open it. **Open file** or
+   dropping a `.mid` on the page also works.
+2. Each controller is a lane labelled like the iPad (1 NW … 9 SE, BLOW HI, RATE, …). Servo
+   lanes are drawn around the dashed 64 = stopped line: green above, orange below.
+3. Scroll/swipe to move in time, ⌘-scroll or pinch to zoom, **F** fits, click the ruler to
+   move the playhead, **Space** runs the playhead in real time (no sound).
+4. Tools: **Select** (drag a time range across lanes; drag dots; double-click adds one),
+   **Draw** freehand and **Line** ramps inside a lane. After any edit the lane returns to
+   what it was doing, so nothing later in the recording changes; servo values within 2 of
+   64 snap to stop. Range commands: Clear, Set value, Stop servos, Cut time (all lanes),
+   Copy / Paste insert (shifts all lanes) / Paste over. Click lane names to limit Clear /
+   Set / Copy to those lanes. ⌘Z undo. Press **?** for the full list.
+5. **Save** writes back into blobfiles (Drive keeps old versions; **Save as…** for a copy).
+   On the iPad type the name in PLAY and press SET to load it.
+
+Files are written exactly like the Pi writes them (type 0, 960 ticks/beat, 120 BPM,
+controllers only); `tests/test_editor.py` checks that the Pi reads them back unchanged.
+
 ### Hearing / viewing a recording in GarageBand
 Recordings hold only servo CC data, so an instrument track plays nothing. Make a preview
 copy with one note track per servo (pitch follows position, C2–C6):
@@ -468,7 +493,8 @@ Found by reading the code; none are fixed yet.
   PLAY picks the newest *timestamped* file, not `latest.mid` or a named one.
 - **No file list on the iPad.** TouchOSC can't show which recordings exist; type a name
   (prefix or any part of it) into the PLAY field and press SET — it shows the matched name, or
-  `?name` if nothing matched. The only browser is the Pi keyboard `[L]` picker. Planned: ◀ / ▶
+  `?name` if nothing matched. The only browser is the Pi keyboard `[L]` picker (on the Mac,
+  `tools/blob_editor.html` lists the Drive folder). Planned: ◀ / ▶
   buttons beside PLAY that step through recordings, newest first.
 - **Drive fetch-on-SET not yet deployed** (2026-12-15): committed but the Pi was offline; deploy
   per "Deploy" and check `rclone lsf gdrive: | head`.

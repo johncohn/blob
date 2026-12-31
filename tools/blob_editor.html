@@ -1,0 +1,1016 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blob recording editor</title>
+<style>
+  :root { --bg:#16181c; --panel:#1f2228; --line:#2c3038; --text:#d8dce3; --dim:#8a919c;
+          --accent:#4fb3ff; --out:#3ccf9a; --in:#ff9d4a; --env:#b48cff; --tog:#ff5fa2; --sel:rgba(79,179,255,.16); }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text);
+              font:13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:6px 8px;
+           background:var(--panel); border-bottom:1px solid var(--line); }
+  header .grp { display:flex; gap:4px; align-items:center; padding-right:8px; border-right:1px solid var(--line); }
+  header .grp:last-child { border-right:none; }
+  button, select { background:#2a2e36; color:var(--text); border:1px solid #3a3f49; border-radius:5px;
+                   padding:4px 9px; font:inherit; cursor:pointer; }
+  button:hover { background:#343944; }
+  button.on { background:var(--accent); color:#06121d; border-color:var(--accent); }
+  button:disabled { opacity:.4; cursor:default; }
+  #title { font-weight:600; margin-left:4px; }
+  #title.dirty::after { content:" •"; color:var(--in); }
+  #main { flex:1; display:flex; min-height:0; }
+  #files { width:210px; background:var(--panel); border-right:1px solid var(--line); overflow:auto; display:none; }
+  #files.show { display:block; }
+  #files h3 { margin:8px 10px 4px; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim);
+              display:flex; justify-content:space-between; align-items:center; }
+  #files .f { padding:5px 10px; cursor:pointer; border-left:3px solid transparent; }
+  #files .f:hover { background:#272b33; }
+  #files .f.cur { border-left-color:var(--accent); background:#262b34; }
+  #files .f small { display:block; color:var(--dim); font-size:11px; }
+  #wrap { flex:1; position:relative; overflow-y:auto; overflow-x:hidden; }
+  canvas { display:block; }
+  #empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+           color:var(--dim); font-size:15px; text-align:center; line-height:1.7; pointer-events:none; }
+  footer { display:flex; gap:16px; padding:4px 10px; background:var(--panel); border-top:1px solid var(--line);
+           color:var(--dim); font-size:12px; white-space:nowrap; overflow:hidden; }
+  footer b { color:var(--text); font-weight:500; }
+  #warn { display:none; padding:6px 10px; background:#4a3412; color:#ffd9a0; font-size:12px; }
+  #warn.show { display:block; }
+  #help { position:fixed; right:12px; top:52px; width:380px; background:var(--panel); border:1px solid var(--line);
+          border-radius:8px; padding:10px 14px; font-size:12.5px; line-height:1.55; display:none; z-index:5;
+          box-shadow:0 8px 30px rgba(0,0,0,.5); }
+  #help.show { display:block; }
+  #lanesPanel { position:fixed; top:46px; width:230px; max-height:75vh; overflow:auto; background:var(--panel);
+                border:1px solid var(--line); border-radius:8px; padding:6px 0; display:none; z-index:6;
+                box-shadow:0 8px 30px rgba(0,0,0,.5); }
+  #lanesPanel.show { display:block; }
+  #lanesPanel label { display:flex; gap:8px; align-items:center; padding:3px 12px; cursor:pointer; }
+  #lanesPanel label:hover { background:#272b33; }
+  #lanesPanel small { color:var(--dim); margin-left:auto; }
+  #help h4 { margin:8px 0 2px; color:var(--accent); font-size:12px; }
+  kbd { background:#2a2e36; border:1px solid #3a3f49; border-radius:3px; padding:0 4px; font-size:11px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="grp">
+    <button id="bOpenDir" title="Open a folder (e.g. Google Drive › blobfiles) and list its recordings">Open folder</button>
+    <button id="bOpen" title="Open one .mid file">Open file</button>
+    <button id="bSave" title="Save over the open file (⌘S)">Save</button>
+    <button id="bSaveAs" title="Save under a new name (⇧⌘S)">Save as…</button>
+  </div>
+  <div class="grp">
+    <button id="tSel" class="on" title="Select a time range / drag points (V)">Select</button>
+    <button id="tDraw" title="Draw values freehand (D)">Draw</button>
+    <button id="tLine" title="Draw a straight ramp (L)">Line</button>
+  </div>
+  <div class="grp">
+    <button id="bUndo" title="Undo (⌘Z)">Undo</button>
+    <button id="bRedo" title="Redo (⇧⌘Z)">Redo</button>
+  </div>
+  <div class="grp">
+    <button id="bClear" title="Erase changes in the selected range; the value before it carries through (Delete)">Clear</button>
+    <button id="bSet" title="Set the selected range to one value">Set value…</button>
+    <button id="bStop" title="Servos stopped (64) in the selected range">Stop servos</button>
+    <button id="bCut" title="Remove the selected time from ALL lanes; later events move earlier (⇧Delete)">Cut time</button>
+    <button id="bCopy" title="Copy the selected range (⌘C)">Copy</button>
+    <button id="bPaste" title="Insert the copy at the playhead, pushing later events back (⌘V)">Paste insert</button>
+    <button id="bPasteOver" title="Paste over what's at the playhead, no shifting (⇧⌘V)">Paste over</button>
+  </div>
+  <div class="grp">
+    <button id="bPlay" title="Move the playhead in real time (Space) — no sound">▶</button>
+    <button id="bFit" title="Fit the whole recording (F)">Fit</button>
+    <button id="bLanes" title="Show or hide controller lanes">Lanes ▾</button>
+    <button id="bHelp">?</button>
+  </div>
+  <span id="title">No file</span>
+</header>
+<div id="warn"></div>
+<div id="main">
+  <div id="files"><h3><span id="dirName">Folder</span><button id="bRefresh" title="Re-read the folder">↻</button></h3><div id="flist"></div></div>
+  <div id="wrap"><canvas id="cv"></canvas>
+    <div id="empty">Open a Blob recording<br><small>“Open folder” → Google Drive › My Drive › blobfiles,<br>or drop a .mid file here</small></div>
+  </div>
+</div>
+<footer><span id="fTime"></span><span id="fVal"></span><span id="fScope"></span><span id="fInfo"></span></footer>
+<div id="lanesPanel"></div>
+<div id="help">
+  <b>Blob recording editor</b> — each lane is one controller, drawn as the value it holds over time.
+  Servo lanes: <span style="color:var(--out)">above the line</span> / <span style="color:var(--in)">below the line</span> are the two directions, the dashed line is 64 = stopped.
+  <h4>Look around</h4>
+  Scroll / two-finger swipe: move in time · <kbd>⌘</kbd>+scroll or pinch: zoom · <kbd>F</kbd> fit ·
+  click the ruler to move the playhead · <kbd>Space</kbd> play.
+  <h4>Edit</h4>
+  <b>Select</b> (<kbd>V</kbd>): drag across lanes to pick a time range; drag <i>inside</i> the range (or
+  <kbd>←</kbd>/<kbd>→</kbd>, <kbd>⇧</kbd> = 1 s) to move what's in it earlier/later; drag a dot to move one event
+  (<kbd>⇧</kbd> = up/down only); double-click to add one; <kbd>Delete</kbd> removes the picked dot.<br>
+  <b>Draw</b> (<kbd>D</kbd>) / <b>Line</b> (<kbd>L</kbd>): drag inside a lane. After your stroke the lane goes back to what it was doing, so nothing later changes.
+  Servo values within 2 of 64 snap to stop.<br>
+  Click lane names to limit Clear / Set / Copy / moving to those lanes (none picked = all).
+  <b>Lanes ▾</b> shows or hides lanes (hidden lanes are still saved).
+  <h4>Make a servo start or stop at a different time</h4>
+  Click its name, select a little either side of where it starts (or stops), then drag the
+  selection or use the arrow keys. Or select the time it should be still and press <b>Stop servos</b>.
+  Cut time and Paste insert always shift every lane so they stay in step.
+  If you copy one lane and pick one other lane, Paste puts it on that lane.
+  <h4>Save</h4>
+  Save writes straight back into the folder. Drive keeps old versions (right-click › File information › Manage versions).
+  On the iPad, type the name in PLAY and press SET to load the new version.
+</div>
+<input type="file" id="fileIn" accept=".mid,.midi,audio/midi" hidden>
+
+<script id="blob-core">
+// ── Pure functions: MIDI file I/O and lane edits. No DOM. Loaded by tests/test_editor.py too. ──
+var BlobCore = (function () {
+  'use strict';
+  var TPB = 960, TEMPO = 500000;            // same as blob_monitor.py
+  var TPS = TPB * 1e6 / TEMPO;              // 1920 ticks per second
+  var EPS = 2 / TPS;                        // ~1 ms: "just after"
+  var STEP = 0.02;                          // drawn strokes: one event per 20 ms at most
+
+  function parseMidi(buf) {
+    var d = new Uint8Array(buf), i = 0;
+    function u32() { var v = ((d[i] << 24) >>> 0) + (d[i+1] << 16) + (d[i+2] << 8) + d[i+3]; i += 4; return v; }
+    function u16() { var v = (d[i] << 8) | d[i+1]; i += 2; return v; }
+    function tag() { var s = String.fromCharCode(d[i], d[i+1], d[i+2], d[i+3]); i += 4; return s; }
+    function vlq() { var v = 0, b; do { b = d[i++]; v = v * 128 + (b & 0x7f); } while (b & 0x80); return v; }
+    if (tag() !== 'MThd') throw new Error('Not a MIDI file');
+    var hlen = u32(), hstart = i, format = u16(), ntrk = u16(), div = u16();
+    i = hstart + hlen;
+    if (div & 0x8000) throw new Error('SMPTE-timed MIDI files are not supported');
+    var tempo = null, tempos = {}, raw = [], endTick = 0, notes = 0, other = 0, chans = {};
+    for (var t = 0; t < ntrk && i < d.length; t++) {
+      var id = tag(), len = u32(), end = i + len;
+      if (id !== 'MTrk') { i = end; continue; }
+      var tick = 0, run = 0;
+      while (i < end) {
+        tick += vlq();
+        var st = d[i];
+        if (st & 0x80) i++; else st = run;
+        if (st === 0xFF) {
+          var mt = d[i++], ml = vlq();
+          if (mt === 0x51 && ml === 3) {
+            var tp = (d[i] << 16) | (d[i+1] << 8) | d[i+2];
+            if (tempo === null) tempo = tp;
+            tempos[tp] = 1;
+          } else if (mt === 0x2F) endTick = Math.max(endTick, tick);
+          i += ml; run = 0;
+        } else if (st === 0xF0 || st === 0xF7) {
+          i += vlq(); run = 0; other++;
+        } else if (st >= 0x80) {
+          run = st;
+          var hi = st & 0xF0, a = d[i++], b = (hi === 0xC0 || hi === 0xD0) ? 0 : d[i++];
+          if (hi === 0xB0) { raw.push({ tick: tick, cc: a, v: b }); chans[st & 15] = 1; }
+          else if (hi === 0x80 || hi === 0x90) notes++;
+          else other++;
+        } else throw new Error('Bad MIDI data in track ' + (t + 1));
+      }
+      i = end;
+    }
+    // Like blob_monitor.midi_to_events: first tempo only, stable sort by time.
+    var tps = div * 1e6 / (tempo === null ? TEMPO : tempo);
+    raw.sort(function (x, y) { return x.tick - y.tick; });
+    var lanes = {}, last = 0;
+    raw.forEach(function (r) {
+      var tt = r.tick / tps;
+      (lanes[r.cc] = lanes[r.cc] || []).push({ t: tt, v: r.v });
+      last = tt;
+    });
+    var warnings = [];
+    if (Object.keys(tempos).length > 1) warnings.push('the file has tempo changes; the Pi only uses the first tempo, and so does this editor');
+    if (notes) warnings.push(notes + ' note messages will be dropped on save (Blob only uses controllers)');
+    if (other) warnings.push(other + ' other non-controller messages will be dropped on save');
+    if (Object.keys(chans).length > 1) warnings.push('controllers on several MIDI channels are merged (the Pi ignores the channel)');
+    if (format === 2) warnings.push('MIDI format 2 file — tracks were merged');
+    return { lanes: lanes, duration: Math.max(endTick / tps, last), count: raw.length, warnings: warnings };
+  }
+
+  function writeMidi(lanes, duration) {
+    var evs = [], seq = 0;
+    Object.keys(lanes).forEach(function (cc) {
+      lanes[cc].forEach(function (e) {
+        evs.push({ tick: Math.max(0, Math.round(e.t * TPS)), cc: +cc, v: clampV(e.v), seq: seq++ });
+      });
+    });
+    evs.sort(function (a, b) { return a.tick - b.tick || a.seq - b.seq; });
+    var tr = [];
+    function vlq(n) {
+      var bytes = [n & 0x7f];
+      while ((n = Math.floor(n / 128)) > 0) bytes.unshift((n & 0x7f) | 0x80);
+      tr.push.apply(tr, bytes);
+    }
+    vlq(0); tr.push(0xFF, 0x51, 3, (TEMPO >> 16) & 255, (TEMPO >> 8) & 255, TEMPO & 255);
+    var prev = 0;
+    evs.forEach(function (e) { vlq(e.tick - prev); tr.push(0xB0, e.cc & 127, e.v); prev = e.tick; });
+    var endTick = Math.max(prev, Math.round(duration * TPS));
+    vlq(endTick - prev); tr.push(0xFF, 0x2F, 0);
+    var out = new Uint8Array(14 + 8 + tr.length), o = 0;
+    function put(arr) { out.set(arr, o); o += arr.length; }
+    function be32(n) { return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]; }
+    put([0x4D,0x54,0x68,0x64]); put(be32(6)); put([0,0, 0,1, (TPB >> 8) & 255, TPB & 255]);
+    put([0x4D,0x54,0x72,0x6B]); put(be32(tr.length)); put(tr);
+    return out;
+  }
+
+  function clampV(v) { return Math.max(0, Math.min(127, Math.round(v))); }
+
+  // index of first event with t >= x (or t > x when strict)
+  function lowerBound(arr, x, strict) {
+    var lo = 0, hi = arr.length;
+    while (lo < hi) { var m = (lo + hi) >> 1; if (strict ? arr[m].t <= x : arr[m].t < x) lo = m + 1; else hi = m; }
+    return lo;
+  }
+  // value in effect at time t (an event exactly at t counts); null before the first event
+  function valueAt(arr, t) { var k = lowerBound(arr, t, true) - 1; return k >= 0 ? arr[k].v : null; }
+  function valueBefore(arr, t) { var k = lowerBound(arr, t, false) - 1; return k >= 0 ? arr[k].v : null; }
+
+  function dedup(evs, startV) {
+    var out = [], cur = startV;
+    evs.forEach(function (e) { if (e.v !== cur) { out.push(e); cur = e.v; } });
+    return out;
+  }
+
+  // Replace everything in [t0, t1] with evs; afterwards the lane resumes the value it had at t1,
+  // so nothing after the edit changes.
+  function replaceRange(arr, t0, t1, evs) {
+    if (t1 < t0) { var s = t0; t0 = t1; t1 = s; }
+    var resume = valueAt(arr, t1), before = valueBefore(arr, t0);
+    var a = lowerBound(arr, t0, false), b = lowerBound(arr, t1, true);
+    var mid = dedup(evs.filter(function (e) { return e.t >= t0 && e.t <= t1; })
+                       .map(function (e) { return { t: e.t, v: clampV(e.v) }; }), before);
+    var lastV = mid.length ? mid[mid.length - 1].v : before;
+    var tail = arr.slice(b);
+    if (resume !== null && resume !== lastV && !(tail.length && tail[0].t <= t1 + EPS))
+      mid.push({ t: t1 + EPS, v: resume });
+    return arr.slice(0, a).concat(mid, tail);
+  }
+
+  function clearRange(arr, t0, t1) { return replaceRange(arr, t0, t1, []); }
+  function setRange(arr, t0, t1, v) { return replaceRange(arr, Math.min(t0, t1), Math.max(t0, t1), [{ t: Math.min(t0, t1), v: v }]); }
+
+  // Sample a polyline of {t,v} points into events every STEP seconds.
+  function sampleStroke(points) {
+    var pts = points.slice().sort(function (a, b) { return a.t - b.t; });
+    if (!pts.length) return [];
+    var out = [{ t: pts[0].t, v: clampV(pts[0].v) }];
+    for (var k = 1; k < pts.length; k++) {
+      var p = pts[k - 1], q = pts[k], n = Math.max(1, Math.ceil((q.t - p.t) / STEP));
+      for (var j = 1; j <= n; j++) {
+        var f = j / n;
+        out.push({ t: p.t + (q.t - p.t) * f, v: clampV(p.v + (q.v - p.v) * f) });
+      }
+    }
+    return dedup(out, null);
+  }
+
+  function applyStroke(arr, points) {
+    if (!points.length) return arr;
+    var ts = points.map(function (p) { return p.t; });
+    return replaceRange(arr, Math.min.apply(null, ts), Math.max.apply(null, ts), sampleStroke(points));
+  }
+
+  function cloneLanes(lanes) {
+    var o = {};
+    Object.keys(lanes).forEach(function (cc) { o[cc] = lanes[cc].map(function (e) { return { t: e.t, v: e.v }; }); });
+    return o;
+  }
+
+  // Remove [t0,t1] from every lane; later events move earlier. Returns {lanes, duration}.
+  function cutTime(lanes, t0, t1, duration) {
+    if (t1 < t0) { var s = t0; t0 = t1; t1 = s; }
+    var len = t1 - t0, out = {};
+    Object.keys(lanes).forEach(function (cc) {
+      var arr = lanes[cc], resume = valueAt(arr, t1), before = valueBefore(arr, t0);
+      var head = arr.slice(0, lowerBound(arr, t0, false));
+      var tail = arr.slice(lowerBound(arr, t1, true)).map(function (e) { return { t: e.t - len, v: e.v }; });
+      if (resume !== null && resume !== before && !(tail.length && tail[0].t <= t0 + EPS))
+        head.push({ t: t0, v: resume });
+      out[cc] = head.concat(tail);
+    });
+    return { lanes: out, duration: Math.max(t0, duration - len) };
+  }
+
+  // Copy [t0,t1] of the given lanes. Each lane's clip starts with the value in effect at t0.
+  function copyRange(lanes, ccs, t0, t1) {
+    if (t1 < t0) { var s = t0; t0 = t1; t1 = s; }
+    var clip = { len: t1 - t0, lanes: {} };
+    ccs.forEach(function (cc) {
+      var arr = lanes[cc] || [], v0 = valueAt(arr, t0), evs = [];
+      if (v0 !== null) evs.push({ t: 0, v: v0 });
+      arr.slice(lowerBound(arr, t0, true), lowerBound(arr, t1, false))
+         .forEach(function (e) { evs.push({ t: e.t - t0, v: e.v }); });
+      clip.lanes[cc] = evs;
+    });
+    return clip;
+  }
+
+  // Insert the clip at `at`: every lane shifts by clip.len so lanes stay in step.
+  // map: optional {clipCC: targetCC}.
+  function insertClip(lanes, clip, at, duration, map) {
+    var out = {}, targets = {};
+    Object.keys(clip.lanes).forEach(function (cc) { targets[map && map[cc] ? map[cc] : cc] = clip.lanes[cc]; });
+    var all = {};
+    Object.keys(lanes).concat(Object.keys(targets)).forEach(function (cc) { all[cc] = 1; });
+    Object.keys(all).forEach(function (cc) {
+      var arr = lanes[cc] || [], k = lowerBound(arr, at, false);
+      var head = arr.slice(0, k);
+      var tail = arr.slice(k).map(function (e) { return { t: e.t + clip.len, v: e.v }; });
+      var mid = [];
+      if (targets[cc]) {
+        var resume = valueAt(arr, at);
+        mid = dedup(targets[cc].map(function (e) { return { t: e.t + at, v: e.v }; }), valueBefore(arr, at));
+        var lastV = mid.length ? mid[mid.length - 1].v : valueBefore(arr, at);
+        if (resume !== null && resume !== lastV && !(tail.length && tail[0].t <= at + clip.len + EPS))
+          mid.push({ t: at + clip.len, v: resume });
+      }
+      out[cc] = head.concat(mid, tail);
+    });
+    return { lanes: out, duration: Math.max(duration, at) + clip.len };
+  }
+
+  // Paste over [at, at+len] in the clip's lanes, nothing shifts.
+  function pasteOver(lanes, clip, at, duration, map) {
+    var out = cloneLanes(lanes);
+    Object.keys(clip.lanes).forEach(function (cc) {
+      var tgt = map && map[cc] ? map[cc] : cc;
+      out[tgt] = replaceRange(out[tgt] || [], at, at + clip.len,
+                              clip.lanes[cc].map(function (e) { return { t: e.t + at, v: e.v }; }));
+    });
+    return { lanes: out, duration: Math.max(duration, at + clip.len) };
+  }
+
+  // Move the events in [t0,t1] by dt seconds (e.g. make a servo start or stop later/earlier).
+  // Before the moved block the lane keeps the value it had before t0; after it, the lane
+  // resumes what it was doing at the later of the old and new end.
+  function moveRange(arr, t0, t1, dt) {
+    if (t1 < t0) { var s = t0; t0 = t1; t1 = s; }
+    var resume = valueAt(arr, Math.max(t1, t1 + dt));
+    var block = arr.filter(function (e) { return e.t >= t0 && e.t <= t1; })
+                   .map(function (e) { return { t: Math.max(0, e.t + dt), v: e.v }; });
+    var n0 = Math.max(0, t0 + dt), n1 = Math.max(0, t1 + dt);
+    var rest = arr.filter(function (e) { return !(e.t >= t0 && e.t <= t1) && !(e.t >= n0 && e.t <= n1); });
+    var k = lowerBound(rest, n0, false), head = rest.slice(0, k), tail = rest.slice(k);
+    var mid = dedup(block, head.length ? head[head.length - 1].v : null);
+    var lastV = mid.length ? mid[mid.length - 1].v : (head.length ? head[head.length - 1].v : null);
+    if (resume !== null && resume !== lastV && !(tail.length && tail[0].t <= n1 + EPS))
+      mid.push({ t: n1 + EPS, v: resume });
+    return head.concat(mid, tail);
+  }
+
+  return { TPS: TPS, EPS: EPS, moveRange: moveRange, parseMidi: parseMidi, writeMidi: writeMidi, valueAt: valueAt,
+           valueBefore: valueBefore, lowerBound: lowerBound, replaceRange: replaceRange,
+           clearRange: clearRange, setRange: setRange, applyStroke: applyStroke, sampleStroke: sampleStroke,
+           cutTime: cutTime, copyRange: copyRange, insertClip: insertClip, pasteOver: pasteOver,
+           cloneLanes: cloneLanes, clampV: clampV };
+})();
+if (typeof module !== 'undefined') module.exports = BlobCore;
+</script>
+
+<script>
+'use strict';
+const C = BlobCore;
+// Lane names match the TouchOSC compass surface.
+const INFO = {
+  16:['1 NW','servo'], 17:['2 N','servo'], 18:['3 NE','servo'],
+  20:['4 W','servo'],  21:['5 CTR','servo'], 22:['6 E','servo'],
+  24:['7 SW','servo'], 25:['8 S','servo'], 26:['9 SE','servo'],
+  32:['BLOW HI','env'], 41:['BLOW LO','env'], 33:['BREATHE','env'], 42:['RATE','env'],
+  38:['AIR SHUTOFF','tog'], 34:['HB SPEED','env'], 35:['HB BRIGHT','env'],
+  36:['HALT','tog'], 37:['RETRACT','tog'], 39:['RECORD','tog'], 40:['PLAY','tog'], 43:['LOOP','tog'],
+};
+const ORDER = [16,17,18,20,21,22,24,25,26,32,41,33,42,38,34,35,36,37,39,40,43];
+const SERVOS = [16,17,18,20,21,22,24,25,26];
+const LABEL_W = 132, RULER_H = 26;
+
+const S = {
+  lanes: {}, duration: 0, shown: [], name: null, dirty: false,
+  fileHandle: null, dirHandle: null,
+  view: { t0: 0, pps: 20 }, playhead: 0, playing: false,
+  tool: 'sel', sel: null, laneSel: new Set(), point: null,
+  undo: [], redo: [], clip: null, hover: null, hidden: new Set(), extra: new Set(),
+};
+
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d'), wrap = $('wrap');
+let W = 0, H = 0, laneH = 50;
+
+// ── layout / coordinates ──────────────────────────────────────────────────────
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  W = wrap.clientWidth;
+  const n = Math.max(1, S.shown.length);
+  laneH = Math.max(36, Math.floor((wrap.clientHeight - RULER_H) / n));
+  H = RULER_H + n * laneH;
+  cv.width = W * dpr; cv.height = H * dpr;
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+const plotW = () => Math.max(50, W - LABEL_W);
+const t2x = t => LABEL_W + (t - S.view.t0) * S.view.pps;
+const x2t = x => S.view.t0 + (x - LABEL_W) / S.view.pps;
+const laneTop = i => RULER_H + i * laneH;
+const v2y = (i, v) => laneTop(i) + laneH - 5 - (v / 127) * (laneH - 10);
+const y2v = (i, y) => (laneTop(i) + laneH - 5 - y) / (laneH - 10) * 127;
+const laneAt = y => { const i = Math.floor((y - RULER_H) / laneH); return (y >= RULER_H && i < S.shown.length) ? i : -1; };
+
+function fmtT(t, prec) {
+  const neg = t < 0; t = Math.abs(t);
+  const m = Math.floor(t / 60), s = t - m * 60;
+  return (neg ? '-' : '') + m + ':' + (s < 10 ? '0' : '') + s.toFixed(prec == null ? 1 : prec);
+}
+function laneName(cc) { return INFO[cc] ? INFO[cc][0] : 'CC ' + cc; }
+function laneKind(cc) { return INFO[cc] ? INFO[cc][1] : 'env'; }
+
+// An empty servo lane means "stopped": seed it with 64 so edits end by stopping, not running on.
+function seed(cc) {
+  if (laneKind(cc) === 'servo' && !(S.lanes[cc] && S.lanes[cc].length)) S.lanes[cc] = [{ t: 0, v: 64 }];
+}
+
+function snapV(cc, v) {
+  v = C.clampV(v);
+  const k = laneKind(cc);
+  if (k === 'servo' && Math.abs(v - 64) <= 2) return 64;
+  if (k === 'tog') return v >= 64 ? 127 : 0;
+  return v;
+}
+
+// ── drawing ───────────────────────────────────────────────────────────────────
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  $('empty').style.display = S.name ? 'none' : 'flex';
+  if (!S.name) return;
+  const tA = x2t(LABEL_W), tB = x2t(W);
+
+  S.shown.forEach((cc, i) => {
+    const y0 = laneTop(i), arr = S.lanes[cc] || [], kind = laneKind(cc);
+    ctx.fillStyle = i % 2 ? '#1a1d22' : '#1d2026';
+    ctx.fillRect(LABEL_W, y0, plotW(), laneH);
+    // after the end of the recording
+    const xe = t2x(S.duration);
+    if (xe < W) { ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(Math.max(LABEL_W, xe), y0, W - Math.max(LABEL_W, xe), laneH); }
+
+    ctx.save(); ctx.beginPath(); ctx.rect(LABEL_W, y0, plotW(), laneH); ctx.clip();
+    const yMid = v2y(i, 64), yBot = v2y(i, 0);
+    if (kind === 'servo') {
+      ctx.strokeStyle = '#555c68'; ctx.setLineDash([4, 4]); ctx.beginPath();
+      ctx.moveTo(LABEL_W, yMid); ctx.lineTo(W, yMid); ctx.stroke(); ctx.setLineDash([]);
+    }
+    // unset region before the first event
+    const firstT = arr.length ? arr[0].t : Infinity;
+    if (firstT > tA) {
+      ctx.fillStyle = 'rgba(255,255,255,.035)';
+      ctx.fillRect(LABEL_W, y0, Math.min(W, t2x(firstT)) - LABEL_W, laneH);
+    }
+    // filled step graph
+    let k = Math.max(0, C.lowerBound(arr, tA, true) - 1);
+    const color = kind === 'servo' ? null : kind === 'tog' ? '#ff5fa2' : '#b48cff';
+    ctx.beginPath();
+    let started = false;
+    for (; k < arr.length; k++) {
+      const e = arr[k];
+      if (e.t > tB) break;
+      const xa = Math.max(LABEL_W, t2x(e.t));
+      const tNext = k + 1 < arr.length ? arr[k + 1].t : Math.max(S.duration, e.t);
+      const xb = Math.min(W, t2x(tNext));
+      const y = v2y(i, e.v);
+      if (xb > xa) {
+        if (kind === 'servo') {
+          ctx.fillStyle = e.v > 64 ? 'rgba(60,207,154,.35)' : e.v < 64 ? 'rgba(255,157,74,.35)' : 'transparent';
+          if (e.v !== 64) ctx.fillRect(xa, Math.min(y, yMid), xb - xa, Math.abs(yMid - y));
+        } else {
+          ctx.fillStyle = kind === 'tog' ? 'rgba(255,95,162,.25)' : 'rgba(180,140,255,.22)';
+          ctx.fillRect(xa, y, xb - xa, yBot - y);
+        }
+      }
+      if (!started) { ctx.moveTo(xa, y); started = true; } else ctx.lineTo(xa, y);
+      ctx.lineTo(xb, y);
+    }
+    ctx.strokeStyle = color || '#e6e9ee'; ctx.lineWidth = 1.3; ctx.stroke(); ctx.lineWidth = 1;
+    // dots when zoomed in enough to grab them
+    const a = C.lowerBound(arr, tA, false), b = C.lowerBound(arr, tB, true);
+    if (b - a > 0 && plotW() / (b - a) > 5) {
+      for (let j = a; j < b; j++) {
+        const pt = S.point && S.point.cc === cc && S.point.idx === j;
+        ctx.fillStyle = pt ? '#ffffff' : (color || '#e6e9ee');
+        ctx.beginPath(); ctx.arc(t2x(arr[j].t), v2y(i, arr[j].v), pt ? 4 : 2.5, 0, 7); ctx.fill();
+      }
+    }
+    // selection band
+    if (S.sel && (S.laneSel.size === 0 || S.laneSel.has(cc))) {
+      const xa = t2x(Math.min(S.sel.a, S.sel.b)), xb = t2x(Math.max(S.sel.a, S.sel.b));
+      ctx.fillStyle = 'rgba(79,179,255,.16)'; ctx.fillRect(xa, y0, Math.max(1, xb - xa), laneH);
+      ctx.strokeStyle = 'rgba(79,179,255,.7)'; ctx.strokeRect(xa + .5, y0 + .5, Math.max(1, xb - xa) - 1, laneH - 1);
+    }
+    // line tool preview
+    if (S.drag && S.drag.kind === 'line' && S.drag.cc === cc) {
+      ctx.strokeStyle = '#ffffff'; ctx.setLineDash([3, 3]); ctx.beginPath();
+      ctx.moveTo(t2x(S.drag.p0.t), v2y(i, S.drag.p0.v)); ctx.lineTo(t2x(S.drag.p1.t), v2y(i, S.drag.p1.v));
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.restore();
+
+    // label column
+    ctx.fillStyle = S.laneSel.has(cc) ? '#243447' : '#1f2228';
+    ctx.fillRect(0, y0, LABEL_W, laneH);
+    ctx.fillStyle = S.laneSel.has(cc) ? '#4fb3ff' : (kind === 'servo' ? '#3ccf9a' : color);
+    ctx.fillRect(0, y0, 3, laneH);
+    ctx.fillStyle = '#d8dce3'; ctx.font = '600 13px -apple-system, sans-serif';
+    ctx.fillText(laneName(cc), 10, y0 + 17);
+    ctx.fillStyle = '#8a919c'; ctx.font = '11px -apple-system, sans-serif';
+    const vp = C.valueAt(arr, S.playhead);
+    ctx.fillText('CC ' + cc + (vp === null ? '' : '   = ' + vp), 10, y0 + 32);
+    ctx.strokeStyle = '#2c3038'; ctx.beginPath(); ctx.moveTo(0, y0 + laneH - .5); ctx.lineTo(W, y0 + laneH - .5); ctx.stroke();
+  });
+
+  drawRuler(tA, tB);
+  // playhead
+  const xp = t2x(S.playhead);
+  if (xp >= LABEL_W && xp <= W) {
+    ctx.strokeStyle = '#ff4d4d'; ctx.beginPath(); ctx.moveTo(xp + .5, 0); ctx.lineTo(xp + .5, H); ctx.stroke();
+  }
+}
+
+function drawRuler(tA, tB) {
+  ctx.fillStyle = '#1f2228'; ctx.fillRect(0, 0, W, RULER_H);
+  ctx.fillStyle = '#8a919c'; ctx.font = '11px -apple-system, sans-serif';
+  ctx.fillText(S.name ? fmtT(S.duration, 0) + ' long' : '', 10, 17);
+  const steps = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+  const step = steps.find(s => s * S.view.pps >= 70) || 600;
+  ctx.strokeStyle = '#3a3f49';
+  for (let t = Math.ceil(tA / step) * step; t <= tB; t += step) {
+    const x = t2x(t);
+    ctx.beginPath(); ctx.moveTo(x + .5, RULER_H - 7); ctx.lineTo(x + .5, RULER_H); ctx.stroke();
+    ctx.fillText(fmtT(t, step < 1 ? (step < 0.1 ? 2 : 1) : 0), x + 3, 13);
+  }
+  ctx.strokeStyle = '#2c3038'; ctx.beginPath(); ctx.moveTo(0, RULER_H - .5); ctx.lineTo(W, RULER_H - .5); ctx.stroke();
+}
+
+// ── state changes ─────────────────────────────────────────────────────────────
+function snapshot() { return { lanes: C.cloneLanes(S.lanes), duration: S.duration }; }
+function pushUndo() { S.undo.push(snapshot()); if (S.undo.length > 200) S.undo.shift(); S.redo = []; }
+function markDirty() { S.dirty = true; S.point = null; refreshUI(); draw(); }
+function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); }
+function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); restore(S.redo.pop()); }
+function restore(s) { S.lanes = s.lanes; S.duration = s.duration; S.dirty = true; S.point = null; updateShown(); refreshUI(); draw(); }
+
+function scopeCCs() { return S.laneSel.size ? S.shown.filter(cc => S.laneSel.has(cc)) : S.shown.slice(); }
+function selRange() { return S.sel ? [Math.max(0, Math.min(S.sel.a, S.sel.b)), Math.max(S.sel.a, S.sel.b)] : null; }
+
+function updateShown() {
+  // Shown = the 9 servos + every lane with data + lanes added by hand, minus hidden ones.
+  const set = new Set(SERVOS);
+  Object.keys(S.lanes).map(Number).forEach(cc => { if (S.lanes[cc].length) set.add(cc); });
+  S.extra.forEach(cc => set.add(cc));
+  S.hidden.forEach(cc => set.delete(cc));
+  const rank = cc => { const i = ORDER.indexOf(cc); return i < 0 ? 100 + cc : i; };
+  S.shown = [...set].sort((a, b) => rank(a) - rank(b));
+  [...S.laneSel].forEach(cc => { if (!set.has(cc)) S.laneSel.delete(cc); });
+  buildLanesPanel();
+  resize();
+}
+
+function buildLanesPanel() {
+  const all = new Set(ORDER);
+  Object.keys(S.lanes).forEach(cc => all.add(+cc));
+  const p = $('lanesPanel'); p.innerHTML = '';
+  [...all].sort((a, b) => (ORDER.indexOf(a) < 0 ? 100 + a : ORDER.indexOf(a)) - (ORDER.indexOf(b) < 0 ? 100 + b : ORDER.indexOf(b)))
+    .forEach(cc => {
+      const n = (S.lanes[cc] || []).length;
+      const l = document.createElement('label');
+      l.innerHTML = '<input type="checkbox"><span></span><small></small>';
+      l.querySelector('input').checked = S.shown.includes(cc);
+      l.querySelector('span').textContent = laneName(cc);
+      l.querySelector('small').textContent = 'CC ' + cc + (n ? ' · ' + n : '');
+      l.querySelector('input').onchange = e => {
+        if (e.target.checked) { S.hidden.delete(cc); S.extra.add(cc); } else { S.hidden.add(cc); S.extra.delete(cc); }
+        updateShown();
+      };
+      p.appendChild(l);
+    });
+}
+
+function refreshUI() {
+  $('title').textContent = S.name || 'No file';
+  $('title').classList.toggle('dirty', S.dirty);
+  document.title = (S.dirty ? '• ' : '') + (S.name || 'Blob recording editor');
+  const has = !!S.name, r = selRange() && selRange()[1] > selRange()[0];
+  $('bSave').disabled = !has; $('bSaveAs').disabled = !has;
+  $('bUndo').disabled = !S.undo.length; $('bRedo').disabled = !S.redo.length;
+  ['bClear', 'bSet', 'bStop', 'bCut', 'bCopy'].forEach(id => $(id).disabled = !r);
+  $('bPaste').disabled = $('bPasteOver').disabled = !S.clip || !has;
+  const sc = S.laneSel.size ? S.laneSel.size + ' lane' + (S.laneSel.size > 1 ? 's' : '') + ' picked' : 'all lanes';
+  $('fScope').innerHTML = has ? 'Edits apply to <b>' + sc + '</b>' : '';
+  const rr = selRange();
+  $('fInfo').innerHTML = rr && rr[1] > rr[0] ? 'Selected <b>' + fmtT(rr[0], 2) + ' – ' + fmtT(rr[1], 2) + '</b> (' + (rr[1] - rr[0]).toFixed(2) + ' s)'
+                         : S.clip ? 'Clipboard: ' + S.clip.len.toFixed(2) + ' s, ' + Object.keys(S.clip.lanes).length + ' lane(s)' : '';
+  $('fTime').innerHTML = has ? 'Playhead <b>' + fmtT(S.playhead, 2) + '</b>' : '';
+}
+
+function setTool(t) {
+  S.tool = t;
+  $('tSel').classList.toggle('on', t === 'sel'); $('tDraw').classList.toggle('on', t === 'draw'); $('tLine').classList.toggle('on', t === 'line');
+  cv.style.cursor = t === 'sel' ? 'default' : 'crosshair';
+}
+
+function fit() { S.view.t0 = 0; S.view.pps = plotW() / Math.max(1, S.duration * 1.02); draw(); }
+
+function loadData(buf, name, handle) {
+  let r;
+  try { r = C.parseMidi(buf); } catch (e) { alert('Could not read ' + name + ': ' + e.message); return; }
+  S.lanes = r.lanes; S.duration = r.duration; S.name = name.replace(/\.midi?$/i, '');
+  S.fileHandle = handle || null; S.dirty = false; S.undo = []; S.redo = []; S.sel = null; S.point = null;
+  S.laneSel.clear(); S.playhead = 0; S.shown = []; S.hidden.clear(); S.extra.clear();
+  const w = $('warn');
+  w.textContent = r.warnings.length ? 'Note: ' + r.warnings.join('; ') + '.' : '';
+  w.classList.toggle('show', r.warnings.length > 0);
+  updateShown(); fit(); refreshUI(); markCurrent();
+}
+
+// ── files ─────────────────────────────────────────────────────────────────────
+const hasFS = 'showOpenFilePicker' in window;
+function okToDiscard() { return !S.dirty || confirm('Discard unsaved changes to ' + S.name + '?'); }
+
+async function openDir() {
+  if (!('showDirectoryPicker' in window)) { alert('Opening a folder needs Google Chrome or Edge. Use “Open file” instead.'); return; }
+  try { S.dirHandle = await window.showDirectoryPicker({ id: 'blobfiles', mode: 'readwrite' }); }
+  catch (e) { return; }
+  $('files').classList.add('show'); $('dirName').textContent = S.dirHandle.name;
+  await listDir(); resize();
+}
+async function listDir() {
+  if (!S.dirHandle) return;
+  const items = [];
+  for await (const [name, h] of S.dirHandle.entries()) {
+    if (h.kind === 'file' && /\.midi?$/i.test(name)) {
+      const f = await h.getFile();
+      items.push({ name, h, mod: f.lastModified });
+    }
+  }
+  items.sort((a, b) => b.mod - a.mod);
+  const box = $('flist'); box.innerHTML = '';
+  items.forEach(it => {
+    const d = document.createElement('div');
+    d.className = 'f'; d.dataset.name = it.name.replace(/\.midi?$/i, '');
+    d.innerHTML = '<span></span><small></small>';
+    d.firstChild.textContent = d.dataset.name;
+    d.lastChild.textContent = new Date(it.mod).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    d.onclick = async () => {
+      if (!okToDiscard()) return;
+      const f = await it.h.getFile();
+      loadData(await f.arrayBuffer(), it.name, it.h);
+    };
+    box.appendChild(d);
+  });
+  markCurrent();
+}
+function markCurrent() {
+  document.querySelectorAll('#files .f').forEach(d => d.classList.toggle('cur', d.dataset.name === S.name));
+}
+async function openFile() {
+  if (!okToDiscard()) return;
+  if (!hasFS) { $('fileIn').click(); return; }
+  try {
+    const [h] = await window.showOpenFilePicker({ id: 'blobfiles', types: [{ description: 'MIDI', accept: { 'audio/midi': ['.mid', '.midi'] } }] });
+    const f = await h.getFile();
+    loadData(await f.arrayBuffer(), f.name, h);
+  } catch (e) { /* cancelled */ }
+}
+$('fileIn').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  loadData(await f.arrayBuffer(), f.name, null); e.target.value = '';
+};
+
+async function writeTo(h) {
+  if (h.requestPermission && (await h.requestPermission({ mode: 'readwrite' })) !== 'granted') throw new Error('permission denied');
+  const w = await h.createWritable();
+  await w.write(C.writeMidi(S.lanes, S.duration)); await w.close();
+}
+function download(name) {
+  const url = URL.createObjectURL(new Blob([C.writeMidi(S.lanes, S.duration)], { type: 'audio/midi' }));
+  const a = document.createElement('a'); a.href = url; a.download = name + '.mid'; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+async function save() {
+  if (!S.name) return;
+  if (!S.fileHandle) return saveAs();
+  try { await writeTo(S.fileHandle); S.dirty = false; refreshUI(); flash('Saved ' + S.name); listDir(); }
+  catch (e) { alert('Save failed: ' + e.message); }
+}
+async function saveAs() {
+  if (!S.name) return;
+  let name;
+  if (S.dirHandle) {
+    name = prompt('Save as (in ' + S.dirHandle.name + '):', S.name);
+    if (!name) return;
+    name = name.trim().replace(/\.midi?$/i, '').replace(/[\/\\:]/g, '_');
+    let exists = true;
+    try { await S.dirHandle.getFileHandle(name + '.mid'); } catch (e) { exists = false; }
+    if (exists && name !== S.name && !confirm(name + ' already exists. Replace it?')) return;
+    try {
+      const h = await S.dirHandle.getFileHandle(name + '.mid', { create: true });
+      await writeTo(h); S.fileHandle = h;
+    } catch (e) { alert('Save failed: ' + e.message); return; }
+  } else if ('showSaveFilePicker' in window) {
+    try {
+      const h = await window.showSaveFilePicker({ id: 'blobfiles', suggestedName: S.name + '.mid',
+        types: [{ description: 'MIDI', accept: { 'audio/midi': ['.mid'] } }] });
+      await writeTo(h); S.fileHandle = h; name = h.name.replace(/\.midi?$/i, '');
+    } catch (e) { return; }
+  } else {
+    name = prompt('Download as:', S.name); if (!name) return;
+    download(name.replace(/\.midi?$/i, ''));
+  }
+  S.name = name; S.dirty = false; refreshUI(); flash('Saved ' + name); listDir();
+}
+let flashT;
+function flash(msg) { $('fInfo').innerHTML = '<b style="color:var(--out)">' + msg + '</b>'; clearTimeout(flashT); flashT = setTimeout(refreshUI, 2500); }
+
+// ── edit commands ─────────────────────────────────────────────────────────────
+function cmdClear() {
+  const r = selRange(); if (!r || r[1] <= r[0]) return;
+  pushUndo(); scopeCCs().forEach(cc => { if (S.lanes[cc]) S.lanes[cc] = C.clearRange(S.lanes[cc], r[0], r[1]); }); markDirty();
+}
+function cmdSet(v) {
+  const r = selRange(); if (!r || r[1] <= r[0]) return;
+  if (v == null) {
+    const s = prompt('Value 0–127 for ' + scopeCCs().map(laneName).join(', ') + ':', '64');
+    if (s === null || s.trim() === '' || isNaN(+s)) return; v = +s;
+  }
+  pushUndo(); scopeCCs().forEach(cc => { seed(cc); S.lanes[cc] = C.setRange(S.lanes[cc] || [], r[0], r[1], snapV(cc, v)); }); markDirty();
+}
+function cmdStop() {
+  const r = selRange(); if (!r || r[1] <= r[0]) return;
+  const ccs = scopeCCs().filter(cc => laneKind(cc) === 'servo');
+  if (!ccs.length) return;
+  pushUndo(); ccs.forEach(cc => S.lanes[cc] = C.setRange(S.lanes[cc] || [], r[0], r[1], 64)); markDirty();
+}
+function cmdCut() {
+  const r = selRange(); if (!r || r[1] <= r[0]) return;
+  pushUndo(); const o = C.cutTime(S.lanes, r[0], r[1], S.duration);
+  S.lanes = o.lanes; S.duration = o.duration; S.sel = null; S.playhead = r[0]; markDirty();
+}
+function cmdCopy() {
+  const r = selRange(); if (!r || r[1] <= r[0]) return;
+  S.clip = C.copyRange(S.lanes, scopeCCs(), r[0], r[1]); refreshUI();
+}
+function pasteMap() {
+  const keys = S.clip ? Object.keys(S.clip.lanes) : [];
+  if (keys.length === 1 && S.laneSel.size === 1) { const tgt = [...S.laneSel][0]; return { [keys[0]]: tgt }; }
+  return null;
+}
+function cmdPaste(over) {
+  if (!S.clip) return;
+  pushUndo();
+  const m = pasteMap();
+  Object.keys(S.clip.lanes).forEach(cc => seed(m && m[cc] ? m[cc] : +cc));
+  const o = (over ? C.pasteOver : C.insertClip)(S.lanes, S.clip, S.playhead, S.duration, m);
+  S.lanes = o.lanes; S.duration = o.duration;
+  S.sel = { a: S.playhead, b: S.playhead + S.clip.len };
+  updateShown(); markDirty();
+}
+// Move the selected range's events in the scoped lanes by dt; the selection follows.
+function applyMove(base, r, ccs, dt) {
+  S.lanes = C.cloneLanes(base);
+  ccs.forEach(cc => { if (S.lanes[cc]) S.lanes[cc] = C.moveRange(S.lanes[cc], r[0], r[1], dt); });
+  S.sel = { a: r[0] + dt, b: r[1] + dt };
+  S.duration = Math.max(S.duration, r[1] + dt);
+  S.dirty = true; refreshUI();
+}
+function nudge(dt) {
+  const r = selRange(); if (!r || r[1] <= r[0]) return;
+  dt = Math.max(-r[0], dt);
+  pushUndo(); applyMove(C.cloneLanes(S.lanes), r, scopeCCs(), dt); markDirty();
+}
+function deletePoint() {
+  if (!S.point) return;
+  pushUndo(); S.lanes[S.point.cc].splice(S.point.idx, 1); markDirty();
+}
+
+// ── mouse ─────────────────────────────────────────────────────────────────────
+function pos(e) { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+
+function hitPoint(i, x, y) {
+  const cc = S.shown[i], arr = S.lanes[cc] || [];
+  const a = C.lowerBound(arr, x2t(x - 7), false), b = C.lowerBound(arr, x2t(x + 7), true);
+  let best = null, bd = 1e9;
+  for (let j = a; j < b; j++) {
+    const dx = t2x(arr[j].t) - x, dy = v2y(i, arr[j].v) - y, d = dx * dx + dy * dy;
+    if (d < bd && Math.abs(dy) <= 8) { bd = d; best = j; }
+  }
+  return best === null ? null : { cc, idx: best };
+}
+
+cv.addEventListener('mousedown', e => {
+  if (!S.name) return;
+  const p = pos(e);
+  if (p.y < RULER_H) { S.drag = { kind: 'playhead' }; S.playhead = Math.max(0, x2t(p.x)); refreshUI(); draw(); return; }
+  const i = laneAt(p.y); if (i < 0) return;
+  const cc = S.shown[i];
+  if (p.x < LABEL_W) {
+    if (e.shiftKey || e.metaKey) { S.laneSel.has(cc) ? S.laneSel.delete(cc) : S.laneSel.add(cc); }
+    else if (S.laneSel.size === 1 && S.laneSel.has(cc)) S.laneSel.clear();
+    else { S.laneSel.clear(); S.laneSel.add(cc); }
+    refreshUI(); draw(); return;
+  }
+  const t = Math.max(0, x2t(p.x)), v = snapV(cc, y2v(i, p.y));
+  if (S.tool === 'sel') {
+    const hp = hitPoint(i, p.x, p.y);
+    if (hp) { S.point = hp; pushUndo(); S.drag = { kind: 'point', i, shift: e.shiftKey, moved: false }; draw(); return; }
+    S.point = null;
+    const r = selRange();
+    if (r && r[1] > r[0] && t >= r[0] && t <= r[1] && (S.laneSel.size === 0 || S.laneSel.has(cc))) {
+      pushUndo();
+      S.drag = { kind: 'move', x0: p.x, t0: t, base: C.cloneLanes(S.lanes), r, ccs: scopeCCs(), moved: false };
+      cv.style.cursor = 'grabbing'; return;
+    }
+    S.drag = { kind: 'sel', x0: p.x }; S.sel = { a: t, b: t };
+  } else if (S.tool === 'draw') {
+    pushUndo(); seed(cc);
+    S.drag = { kind: 'draw', cc, i, base: S.lanes[cc] || [], pts: [{ t, v }] };
+    S.lanes[cc] = C.applyStroke(S.drag.base, S.drag.pts);
+  } else if (S.tool === 'line') {
+    S.drag = { kind: 'line', cc, i, p0: { t, v }, p1: { t, v } };
+  }
+  draw();
+});
+
+window.addEventListener('mousemove', e => {
+  if (!S.name) return;
+  const p = pos(e), d = S.drag;
+  const i = laneAt(p.y);
+  if (i >= 0 && p.x >= LABEL_W) {
+    const cc = S.shown[i], t = x2t(p.x), v = C.valueAt(S.lanes[cc] || [], t);
+    $('fVal').innerHTML = '<b>' + laneName(cc) + '</b> at ' + fmtT(Math.max(0, t), 2) + ' = <b>' + (v === null ? '—' : v) + '</b>' +
+      (S.tool !== 'sel' ? ' · pen ' + snapV(cc, y2v(i, p.y)) : '');
+  }
+  if (!d) {
+    if (S.tool === 'sel' && i >= 0 && p.x >= LABEL_W) {
+      const r = selRange(), t = x2t(p.x), cc = S.shown[i];
+      const inSel = r && r[1] > r[0] && t >= r[0] && t <= r[1] && (S.laneSel.size === 0 || S.laneSel.has(cc));
+      cv.style.cursor = hitPoint(i, p.x, p.y) ? 'grab' : inSel ? 'ew-resize' : 'default';
+    }
+    return;
+  }
+  const t = Math.max(0, x2t(p.x));
+  if (d.kind === 'playhead') { S.playhead = t; refreshUI(); }
+  else if (d.kind === 'sel') { S.sel.b = t; refreshUI(); }
+  else if (d.kind === 'move') {
+    const dt = Math.max(-d.r[0], x2t(p.x) - d.t0);
+    applyMove(d.base, d.r, d.ccs, dt); d.moved = Math.abs(p.x - d.x0) >= 2;
+  }
+  else if (d.kind === 'point') {
+    const arr = S.lanes[S.point.cc], k = S.point.idx;
+    const v = snapV(S.point.cc, y2v(d.i, p.y));
+    if (!d.shift) {
+      const lo = k > 0 ? arr[k - 1].t : 0, hi = k + 1 < arr.length ? arr[k + 1].t : Infinity;
+      arr[k].t = Math.min(hi, Math.max(lo, t));
+    }
+    arr[k].v = v; d.moved = true; S.dirty = true;
+  } else if (d.kind === 'draw') {
+    d.pts.push({ t, v: snapV(d.cc, y2v(d.i, p.y)) });
+    S.lanes[d.cc] = C.applyStroke(d.base, d.pts); S.dirty = true;
+  } else if (d.kind === 'line') {
+    d.p1 = { t, v: snapV(d.cc, y2v(d.i, p.y)) };
+  }
+  draw();
+});
+
+window.addEventListener('mouseup', e => {
+  const d = S.drag; if (!d) return;
+  S.drag = null;
+  if (d.kind === 'move') {
+    cv.style.cursor = 'default';
+    if (!d.moved) { S.undo.pop(); S.lanes = d.base; S.sel = null; S.playhead = Math.max(0, x2t(pos(e).x)); }
+    else { markDirty(); return; }
+  } else if (d.kind === 'sel') {
+    if (Math.abs(pos(e).x - d.x0) < 4) { S.playhead = S.sel.a; S.sel = null; }
+  } else if (d.kind === 'point') {
+    if (!d.moved) S.undo.pop();
+    else { S.dirty = true; S.lanes[S.point.cc].sort((a, b) => a.t - b.t); }
+  } else if (d.kind === 'draw') {
+    if (S.duration < Math.max(...d.pts.map(q => q.t))) S.duration = Math.max(...d.pts.map(q => q.t));
+    markDirty(); return;
+  } else if (d.kind === 'line') {
+    if (Math.abs(d.p1.t - d.p0.t) > 0.005) {
+      pushUndo(); seed(d.cc);
+      S.lanes[d.cc] = C.applyStroke(S.lanes[d.cc] || [], [d.p0, d.p1]);
+      S.duration = Math.max(S.duration, d.p0.t, d.p1.t);
+      markDirty(); return;
+    }
+  }
+  refreshUI(); draw();
+});
+
+cv.addEventListener('dblclick', e => {
+  if (!S.name || S.tool !== 'sel') return;
+  const p = pos(e), i = laneAt(p.y); if (i < 0 || p.x < LABEL_W) return;
+  const cc = S.shown[i], t = Math.max(0, x2t(p.x));
+  pushUndo(); seed(cc);
+  const arr = S.lanes[cc] = (S.lanes[cc] || []).slice();
+  const k = C.lowerBound(arr, t, true);
+  arr.splice(k, 0, { t, v: snapV(cc, y2v(i, p.y)) });
+  S.point = { cc, idx: k }; S.sel = null; S.dirty = true; S.duration = Math.max(S.duration, t);
+  refreshUI(); draw();
+});
+
+wrap.addEventListener('wheel', e => {
+  if (!S.name) return;
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault();
+    const p = pos(e), tm = x2t(Math.max(LABEL_W, p.x));
+    const f = Math.exp(-e.deltaY * 0.01);
+    const minPps = plotW() / Math.max(1, S.duration * 1.5);
+    S.view.pps = Math.min(4000, Math.max(minPps, S.view.pps * f));
+    S.view.t0 = tm - (Math.max(LABEL_W, p.x) - LABEL_W) / S.view.pps;
+  } else {
+    const dx = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey ? (e.deltaX || e.deltaY) : (H > wrap.clientHeight ? 0 : e.deltaY);
+    if (!dx) return;
+    e.preventDefault();
+    S.view.t0 += dx / S.view.pps;
+  }
+  S.view.t0 = Math.max(-1 / S.view.pps * 20, Math.min(S.view.t0, S.duration));
+  draw();
+}, { passive: false });
+
+// ── playback (playhead only) ──────────────────────────────────────────────────
+let lastFrame = 0;
+function togglePlay() {
+  S.playing = !S.playing; $('bPlay').textContent = S.playing ? '❚❚' : '▶';
+  if (S.playing) { if (S.playhead >= S.duration) S.playhead = 0; lastFrame = performance.now(); requestAnimationFrame(tick); }
+}
+function tick(now) {
+  if (!S.playing) return;
+  S.playhead += (now - lastFrame) / 1000; lastFrame = now;
+  if (S.playhead >= S.duration) { S.playhead = S.duration; togglePlay(); }
+  const xp = t2x(S.playhead);
+  if (xp > W - 40 || xp < LABEL_W) S.view.t0 = S.playhead - 40 / S.view.pps;
+  refreshUI(); draw();
+  if (S.playing) requestAnimationFrame(tick);
+}
+
+// ── keyboard & buttons ───────────────────────────────────────────────────────
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+  if (mod && k === 's') { e.preventDefault(); e.shiftKey ? saveAs() : save(); return; }
+  if (mod && k === 'o') { e.preventDefault(); openFile(); return; }
+  if (!S.name) return;
+  if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if (mod && k === 'y') { e.preventDefault(); redo(); }
+  else if (mod && k === 'c') { e.preventDefault(); cmdCopy(); }
+  else if (mod && k === 'v') { e.preventDefault(); cmdPaste(e.shiftKey); }
+  else if (mod && k === 'a') { e.preventDefault(); S.sel = { a: 0, b: S.duration }; refreshUI(); draw(); }
+  else if (mod) return;
+  else if (k === 'delete' || k === 'backspace') { e.preventDefault(); if (S.point) deletePoint(); else if (e.shiftKey) cmdCut(); else cmdClear(); }
+  else if (k === 'arrowleft' || k === 'arrowright') { e.preventDefault(); nudge((k === 'arrowleft' ? -1 : 1) * (e.shiftKey ? 1 : 0.1)); }
+  else if (k === 'escape') { S.sel = null; S.point = null; S.laneSel.clear(); refreshUI(); draw(); }
+  else if (k === ' ') { e.preventDefault(); togglePlay(); }
+  else if (k === 'home') { S.playhead = 0; S.view.t0 = 0; refreshUI(); draw(); }
+  else if (k === 'v') setTool('sel');
+  else if (k === 'd' || k === 'p') setTool('draw');
+  else if (k === 'l') setTool('line');
+  else if (k === 'f') fit();
+  else if (k === '?') $('help').classList.toggle('show');
+});
+
+$('bOpenDir').onclick = () => { if (okToDiscard()) openDir(); };
+$('bOpen').onclick = openFile;
+$('bSave').onclick = save; $('bSaveAs').onclick = saveAs;
+$('tSel').onclick = () => setTool('sel'); $('tDraw').onclick = () => setTool('draw'); $('tLine').onclick = () => setTool('line');
+$('bUndo').onclick = undo; $('bRedo').onclick = redo;
+$('bClear').onclick = cmdClear; $('bSet').onclick = () => cmdSet(); $('bStop').onclick = cmdStop;
+$('bCut').onclick = cmdCut; $('bCopy').onclick = cmdCopy;
+$('bPaste').onclick = () => cmdPaste(false); $('bPasteOver').onclick = () => cmdPaste(true);
+$('bPlay').onclick = () => S.name && togglePlay(); $('bFit').onclick = fit;
+$('bHelp').onclick = () => $('help').classList.toggle('show');
+$('bRefresh').onclick = listDir;
+$('bLanes').onclick = e => {
+  const p = $('lanesPanel'), r = e.target.getBoundingClientRect();
+  p.style.left = Math.min(r.left, window.innerWidth - 240) + 'px';
+  p.classList.toggle('show'); $('help').classList.remove('show');
+};
+document.addEventListener('mousedown', e => {
+  if (!e.target.closest('#lanesPanel') && e.target.id !== 'bLanes') $('lanesPanel').classList.remove('show');
+});
+
+wrap.addEventListener('dragover', e => e.preventDefault());
+wrap.addEventListener('drop', async e => {
+  e.preventDefault();
+  const item = e.dataTransfer.items && e.dataTransfer.items[0];
+  if (!okToDiscard()) return;
+  let h = null;
+  if (item && item.getAsFileSystemHandle) { try { h = await item.getAsFileSystemHandle(); } catch (_) {} }
+  const f = h && h.kind === 'file' ? await h.getFile() : e.dataTransfer.files[0];
+  if (f) loadData(await f.arrayBuffer(), f.name, h && h.kind === 'file' ? h : null);
+});
+window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
+new ResizeObserver(resize).observe(wrap);
+refreshUI(); resize();
+window.__blob = { S, loadData };   // for automated checks
+</script>
+</body>
+</html>
