@@ -92,6 +92,8 @@
   <div class="grp">
     <button id="bPlay" title="Move the playhead in real time (Space) — no sound">▶</button>
     <button id="bFit" title="Fit the whole recording (F)">Fit</button>
+    <label title="Dots closer together than this move together as one edge" style="color:var(--dim);font-size:12px">
+      Group <input id="gap" type="number" min="0" max="5" step="0.1" style="width:48px;background:#2a2e36;color:var(--text);border:1px solid #3a3f49;border-radius:5px;padding:3px 4px;font:inherit"> s</label>
     <button id="bLanes" title="Show or hide controller lanes">Lanes ▾</button>
     <button id="bHelp">?</button>
   </div>
@@ -122,8 +124,9 @@
   Click lane names to limit Clear / Set / Copy / moving to those lanes (none picked = all).
   <b>Lanes ▾</b> shows or hides lanes (hidden lanes are still saved).
   <h4>Make a servo start or stop at a different time</h4>
-  Point at the vertical jump where it starts or stops (cursor ↔) and drag it left or right; a
-  quick finger move made of several events moves together. Or select a little either side of
+  Point at the vertical jump where it starts or stops (cursor ↔) and drag it left or right.
+  Dots closer together than <b>Group</b> seconds (toolbar, default 0.5) move together — the
+  yellow box shows what will move. Make it bigger if a jump has stray dots that get left behind. Or select a little either side of
   it and drag the selection / use the arrow keys. Drag the edge of a selection to resize it.
   <h4>Change a speed</h4>
   Point at a flat part of the line (cursor ↕) and drag it up or down. On servo lanes, distance
@@ -531,6 +534,13 @@ function draw() {
         ctx.beginPath(); ctx.arc(t2x(arr[j].t), v2y(i, arr[j].v), pt ? 4 : 2.5, 0, 7); ctx.fill();
       }
     }
+    // the group of dots that a sideways drag would move
+    const hg = S.hoverGroup;
+    if (hg && hg.cc === cc && arr[hg.lo] && arr[hg.hi]) {
+      const xa = t2x(arr[hg.lo].t) - 4, xb = t2x(arr[hg.hi].t) + 4;
+      ctx.fillStyle = 'rgba(255,214,102,.18)'; ctx.fillRect(xa, y0 + 2, xb - xa, laneH - 4);
+      ctx.strokeStyle = 'rgba(255,214,102,.8)'; ctx.strokeRect(xa + .5, y0 + 2.5, xb - xa - 1, laneH - 5);
+    }
     // selection band
     if (S.sel && (S.laneSel.size === 0 || S.laneSel.has(cc))) {
       const xa = t2x(Math.min(S.sel.a, S.sel.b)), xb = t2x(Math.max(S.sel.a, S.sel.b));
@@ -655,7 +665,7 @@ function loadData(buf, name, handle) {
   try { r = C.parseMidi(buf); } catch (e) { alert('Could not read ' + name + ': ' + e.message); return; }
   S.lanes = r.lanes; S.duration = r.duration; S.name = name.replace(/\.midi?$/i, '');
   S.fileHandle = handle || null; S.dirty = false; S.undo = []; S.redo = []; S.sel = null; S.point = null;
-  S.laneSel.clear(); S.playhead = 0; S.shown = []; S.hidden.clear(); S.extra.clear();
+  S.laneSel.clear(); S.playhead = 0; S.hoverGroup = null; S.shown = []; S.hidden.clear(); S.extra.clear();
   const w = $('warn');
   w.textContent = r.warnings.length ? 'Note: ' + r.warnings.join('; ') + '.' : '';
   w.classList.toggle('show', r.warnings.length > 0);
@@ -909,6 +919,10 @@ function deletePoint() {
 // ── mouse ─────────────────────────────────────────────────────────────────────
 function pos(e) { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
 
+// Dots closer together than the "Group" time (or 6 px on screen) move together as one edge.
+let GROUP_S = +(localStorage.getItem('blobGroupGap') || 0.5);
+function groupGap() { return Math.max(GROUP_S, 6 / S.view.pps); }
+
 // Dots are drawn (and grabbable) only when zoomed in enough to tell them apart.
 function dotsVisible(cc) {
   const arr = S.lanes[cc] || [];
@@ -987,7 +1001,7 @@ cv.addEventListener('mousedown', e => {
     const he = hitEdge(i, p.x, p.y);
     if (he) {
       const arr = S.lanes[cc];
-      const [lo, hi] = C.findCluster(arr, he.idx, 6 / S.view.pps);
+      const [lo, hi] = C.findCluster(arr, he.idx, groupGap());
       pushUndo();
       S.drag = { kind: 'edge', cc, lo, hi, base: arr.map(q => ({ t: q.t, v: q.v })), t0: t, x0: p.x, moved: false };
       cv.style.cursor = 'ew-resize'; return;
@@ -1028,10 +1042,18 @@ window.addEventListener('mousemove', e => {
     if (S.tool === 'sel' && i >= 0 && p.x >= LABEL_W) {
       const r = selRange(), t = x2t(p.x), cc = S.shown[i];
       const inSel = r && r[1] > r[0] && t >= r[0] && t <= r[1] && (S.laneSel.size === 0 || S.laneSel.has(cc));
-      cv.style.cursor = hitPoint(i, p.x, p.y) ? 'grab'
+      const hp = hitPoint(i, p.x, p.y), he = hp ? null : hitEdge(i, p.x, p.y), g = hp || he;
+      const prevG = S.hoverGroup;
+      S.hoverGroup = null;
+      if (g) {
+        const [lo, hi] = C.findCluster(S.lanes[cc], g.idx, groupGap());
+        if (hi > lo || he) S.hoverGroup = { cc, lo, hi };
+      }
+      if (JSON.stringify(prevG) !== JSON.stringify(S.hoverGroup)) draw();
+      cv.style.cursor = hp ? 'grab'
         : (hitSelEdge(cc, p.x) || hitEdge(i, p.x, p.y)) ? 'ew-resize'
         : hitLevel(i, p.x, p.y) ? 'ns-resize' : inSel ? 'move' : 'default';
-    }
+    } else if (S.hoverGroup) { S.hoverGroup = null; draw(); }
     return;
   }
   const t = Math.max(0, x2t(p.x));
@@ -1060,7 +1082,7 @@ window.addEventListener('mousemove', e => {
     if (dx < 4 && dy < 4) return;
     d.decided = true;
     if (!d.shift && dx > dy) {
-      const cc = S.point.cc, [lo, hi] = C.findCluster(d.base, S.point.idx, 6 / S.view.pps);
+      const cc = S.point.cc, [lo, hi] = C.findCluster(d.base, S.point.idx, groupGap());
       if (hi > lo) {
         Object.assign(d, { kind: 'edge', cc, lo, hi, moved: false });
         S.lanes[cc] = d.base.map(q => ({ t: q.t, v: q.v })); S.point = null;
@@ -1210,6 +1232,12 @@ $('bClear').onclick = cmdClear; $('bSet').onclick = () => cmdSet(); $('bStop').o
 $('bCut').onclick = cmdCut; $('bCopy').onclick = cmdCopy;
 $('bPaste').onclick = () => cmdPaste(false); $('bPasteOver').onclick = () => cmdPaste(true);
 $('bPlay').onclick = () => S.name && togglePlay(); $('bFit').onclick = fit;
+$('gap').value = GROUP_S;
+$('gap').onchange = e => {
+  const v = parseFloat(e.target.value);
+  GROUP_S = isNaN(v) ? 0.5 : Math.max(0, Math.min(5, v));
+  e.target.value = GROUP_S; localStorage.setItem('blobGroupGap', GROUP_S);
+};
 $('bHelp').onclick = () => $('help').classList.toggle('show');
 $('bRefresh').onclick = listDir;
 $('bLanes').onclick = e => {
