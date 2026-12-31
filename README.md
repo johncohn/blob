@@ -344,7 +344,9 @@ Safari/Firefox can open a file but can't save in place — Save downloads a copy
    move the playhead, **Space** runs the playhead in real time (no sound).
 4. To make a servo start or stop earlier/later, point at the vertical jump (cursor ↔) and
    drag it sideways; dots closer together than **Group** seconds (toolbar, default 0.5 s)
-   move together, outlined in yellow before you drag. To change a speed, point at a flat part of the line (cursor ↕) and drag
+   move together, outlined in yellow before you drag, and the drag turns them into one clean
+   step. **Tidy** (T) does that to every quick run in the selection or whole recording (picked
+   lanes, or all servo lanes); runs over 4 × Group are left alone. To change a speed, point at a flat part of the line (cursor ↕) and drag
    it up or down (distance from the dashed line = speed). Tools: **Select** (drag a time range across lanes, drag inside it to
    move it, drag its edges to resize; drag dots when zoomed in; double-click adds one),
    **Draw** freehand and **Line** ramps inside a lane. After any edit the lane returns to

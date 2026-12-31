@@ -91,6 +91,18 @@ assert.deepStrictEqual(vals(sh.arr),[[0,64],[14,90],[14.1,110],[14.2,120],[20,64
 let clamp=C.shiftEvents(S,1,3,50);                   // stops just before the stop event
 assert.ok(clamp.arr[3].t<20 && clamp.arr[3].t>19.99, clamp.arr[3].t);
 assert.strictEqual(C.shiftEvents(S,1,3,-50).arr[1].t>0,true);
+// tidy: runs within 0.5 s become one step at the run's start with its final value
+const R=[{t:0,v:64},{t:5,v:70},{t:5.1,v:90},{t:5.3,v:120},{t:9,v:120},{t:12,v:64},{t:12.2,v:60},{t:12.3,v:64},{t:20,v:30}];
+let td=C.tidy(R,0,Infinity,0.5);
+assert.deepStrictEqual(vals(td.arr),[[0,64],[5,120],[9,120],[12,64],[20,30]]);
+// a run that comes back to where it started is a glitch and disappears
+assert.deepStrictEqual(vals(C.tidy([{t:0,v:64},{t:3,v:70},{t:3.1,v:64}],0,Infinity,0.5).arr),[[0,64]]);
+assert.strictEqual(td.runs,2);
+assert.deepStrictEqual(vals(C.tidy(R,0,8,0.5).arr),[[0,64],[5,120],[9,120],[12,64],[12.2,60],[12.3,64],[20,30]]);
+// a slow move (run longer than maxSpan) is left alone
+const slow=[{t:0,v:64}];for(let k=1;k<=30;k++)slow.push({t:10+k*0.1,v:64+k*2});
+assert.strictEqual(C.tidy(slow,0,Infinity,0.5,2).runs,0);
+assert.strictEqual(C.tidy(slow,0,Infinity,0.5,5).runs,1);
 console.log('ok');
 """), end="")
 print("ALL EDITOR TESTS PASSED")

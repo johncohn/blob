@@ -84,6 +84,7 @@
     <button id="bClear" title="Erase changes in the selected range; the value before it carries through (Delete)">Clear</button>
     <button id="bSet" title="Set the selected range to one value">Set value…</button>
     <button id="bStop" title="Servos stopped (64) in the selected range">Stop servos</button>
+    <button id="bTidy" title="Turn each quick run of dots (closer than Group s) into one clean step — selected range, or the whole recording (T)">Tidy</button>
     <button id="bCut" title="Remove the selected time from ALL lanes; later events move earlier (⇧Delete)">Cut time</button>
     <button id="bCopy" title="Copy the selected range (⌘C)">Copy</button>
     <button id="bPaste" title="Insert the copy at the playhead, pushing later events back (⌘V)">Paste insert</button>
@@ -126,7 +127,11 @@
   <h4>Make a servo start or stop at a different time</h4>
   Point at the vertical jump where it starts or stops (cursor ↔) and drag it left or right.
   Dots closer together than <b>Group</b> seconds (toolbar, default 0.5) move together — the
-  yellow box shows what will move. Make it bigger if a jump has stray dots that get left behind. Or select a little either side of
+  yellow box shows what will move, and dragging turns it into one clean step. Make Group bigger
+  if a jump has stray dots that get left behind.<br>
+  <b>Tidy</b> (<kbd>T</kbd>) does that clean-up everywhere at once: every quick run of dots becomes one step
+  (in the selection, or the whole recording; picked lanes, or all servo lanes). Runs that end where
+  they started are removed. Runs longer than 4 × Group (2 s) are slow moves and are left alone. Or select a little either side of
   it and drag the selection / use the arrow keys. Drag the edge of a selection to resize it.
   <h4>Change a speed</h4>
   Point at a flat part of the line (cursor ↕) and drag it up or down. On servo lanes, distance
@@ -393,7 +398,28 @@ var BlobCore = (function () {
     return { arr: arr.map(function (e, k) { return k >= lo && k <= hi ? { t: e.t + dt, v: e.v } : { t: e.t, v: e.v }; }), dt: dt };
   }
 
-  return { TPS: TPS, EPS: EPS, moveRange: moveRange, findCluster: findCluster, shiftEvents: shiftEvents, parseMidi: parseMidi, writeMidi: writeMidi, valueAt: valueAt,
+  // Collapse each quick run of events (neighbours within `gap` s) that touches [t0,t1] into one
+  // clean step: the run's start time with its final value. A run that ends where it started vanishes.
+  // Runs longer than maxSpan seconds are deliberate slow moves and are left alone.
+  function tidy(arr, t0, t1, gap, maxSpan) {
+    if (maxSpan == null) maxSpan = Infinity;
+    var out = [], k = 0, n = 0;
+    while (k < arr.length) {
+      var lo = k, hi = k;
+      while (hi + 1 < arr.length && arr[hi + 1].t - arr[hi].t <= gap) hi++;
+      if (hi > lo && arr[hi].t >= t0 && arr[lo].t <= t1 && arr[hi].t - arr[lo].t <= maxSpan) {
+        var before = out.length ? out[out.length - 1].v : null;
+        if (arr[hi].v !== before) out.push({ t: arr[lo].t, v: arr[hi].v });
+        n++;
+      } else {
+        for (var j = lo; j <= hi; j++) out.push({ t: arr[j].t, v: arr[j].v });
+      }
+      k = hi + 1;
+    }
+    return { arr: out, runs: n };
+  }
+
+  return { TPS: TPS, EPS: EPS, moveRange: moveRange, tidy: tidy, findCluster: findCluster, shiftEvents: shiftEvents, parseMidi: parseMidi, writeMidi: writeMidi, valueAt: valueAt,
            valueBefore: valueBefore, lowerBound: lowerBound, replaceRange: replaceRange,
            clearRange: clearRange, setRange: setRange, applyStroke: applyStroke, sampleStroke: sampleStroke,
            cutTime: cutTime, copyRange: copyRange, insertClip: insertClip, pasteOver: pasteOver,
@@ -911,6 +937,18 @@ function nudge(dt) {
   dt = Math.max(-r[0], dt);
   pushUndo(); applyMove(C.cloneLanes(S.lanes), r, scopeCCs(), dt); markDirty();
 }
+function cmdTidy() {
+  if (!S.name) return;
+  const r = selRange(), whole = !r || r[1] <= r[0];
+  const t0 = whole ? 0 : r[0], t1 = whole ? Infinity : r[1];
+  const ccs = S.laneSel.size ? scopeCCs() : S.shown.filter(cc => laneKind(cc) === 'servo');
+  const before = snapshot(); let runs = 0;
+  const next = C.cloneLanes(S.lanes);
+  ccs.forEach(cc => { if (next[cc]) { const o = C.tidy(next[cc], t0, t1, GROUP_S, maxRun()); next[cc] = o.arr; runs += o.runs; } });
+  if (!runs) { flash('Nothing to tidy' + (whole ? '' : ' in the selection')); return; }
+  S.undo.push(before); S.redo = []; S.lanes = next; markDirty();
+  flash('Tidied ' + runs + ' edge' + (runs > 1 ? 's' : '') + ' in ' + ccs.length + ' lane' + (ccs.length > 1 ? 's' : '') + (whole ? '' : ' (selection)'));
+}
 function deletePoint() {
   if (!S.point) return;
   pushUndo(); S.lanes[S.point.cc].splice(S.point.idx, 1); markDirty();
@@ -922,6 +960,19 @@ function pos(e) { const r = cv.getBoundingClientRect(); return { x: e.clientX - 
 // Dots closer together than the "Group" time (or 6 px on screen) move together as one edge.
 let GROUP_S = +(localStorage.getItem('blobGroupGap') || 0.5);
 function groupGap() { return Math.max(GROUP_S, 6 / S.view.pps); }
+function maxRun() { return Math.max(1, 4 * GROUP_S); }   // longer runs are deliberate slow moves
+
+// Before dragging an edge, collapse its group into one clean step (start time, final value).
+// If the group ends where it started (it would vanish), keep it as is and move it whole.
+function tidyGroup(arr, idx) {
+  const [lo, hi] = C.findCluster(arr, idx, groupGap());
+  const copy = arr.map(q => ({ t: q.t, v: q.v }));
+  if (hi === lo) return { base: copy, lo, hi };
+  const before = lo > 0 ? arr[lo - 1].v : null;
+  if (arr[hi].v === before || arr[hi].t - arr[lo].t > maxRun()) return { base: copy, lo, hi };
+  copy.splice(lo, hi - lo + 1, { t: arr[lo].t, v: arr[hi].v });
+  return { base: copy, lo, hi: lo };
+}
 
 // Dots are drawn (and grabbable) only when zoomed in enough to tell them apart.
 function dotsVisible(cc) {
@@ -1001,9 +1052,9 @@ cv.addEventListener('mousedown', e => {
     const he = hitEdge(i, p.x, p.y);
     if (he) {
       const arr = S.lanes[cc];
-      const [lo, hi] = C.findCluster(arr, he.idx, groupGap());
+      const g = tidyGroup(arr, he.idx);
       pushUndo();
-      S.drag = { kind: 'edge', cc, lo, hi, base: arr.map(q => ({ t: q.t, v: q.v })), t0: t, x0: p.x, moved: false };
+      S.drag = { kind: 'edge', cc, lo: g.lo, hi: g.hi, base: g.base, t0: t, x0: p.x, moved: false };
       cv.style.cursor = 'ew-resize'; return;
     }
     const hl = hitLevel(i, p.x, p.y);
@@ -1082,10 +1133,11 @@ window.addEventListener('mousemove', e => {
     if (dx < 4 && dy < 4) return;
     d.decided = true;
     if (!d.shift && dx > dy) {
-      const cc = S.point.cc, [lo, hi] = C.findCluster(d.base, S.point.idx, groupGap());
-      if (hi > lo) {
-        Object.assign(d, { kind: 'edge', cc, lo, hi, moved: false });
-        S.lanes[cc] = d.base.map(q => ({ t: q.t, v: q.v })); S.point = null;
+      const cc = S.point.cc, [lo0, hi0] = C.findCluster(d.base, S.point.idx, groupGap());
+      if (hi0 > lo0) {
+        const g = tidyGroup(d.base, S.point.idx);
+        Object.assign(d, { kind: 'edge', cc, lo: g.lo, hi: g.hi, base: g.base, moved: false });
+        S.lanes[cc] = g.base.map(q => ({ t: q.t, v: q.v })); S.point = null;
         cv.style.cursor = 'ew-resize';
       }
     }
@@ -1218,6 +1270,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'd' || k === 'p') setTool('draw');
   else if (k === 'l') setTool('line');
   else if (k === 'f') fit();
+  else if (k === 't') cmdTidy();
   else if (k === '?') $('help').classList.toggle('show');
 });
 
@@ -1228,7 +1281,7 @@ if (!hasFS) $('bRecent').style.display = 'none';
 $('bSave').onclick = save; $('bSaveAs').onclick = saveAs;
 $('tSel').onclick = () => setTool('sel'); $('tDraw').onclick = () => setTool('draw'); $('tLine').onclick = () => setTool('line');
 $('bUndo').onclick = undo; $('bRedo').onclick = redo;
-$('bClear').onclick = cmdClear; $('bSet').onclick = () => cmdSet(); $('bStop').onclick = cmdStop;
+$('bClear').onclick = cmdClear; $('bTidy').onclick = cmdTidy; $('bSet').onclick = () => cmdSet(); $('bStop').onclick = cmdStop;
 $('bCut').onclick = cmdCut; $('bCopy').onclick = cmdCopy;
 $('bPaste').onclick = () => cmdPaste(false); $('bPasteOver').onclick = () => cmdPaste(true);
 $('bPlay').onclick = () => S.name && togglePlay(); $('bFit').onclick = fit;
