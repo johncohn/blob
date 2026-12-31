@@ -972,7 +972,12 @@ cv.addEventListener('mousedown', e => {
   const t = Math.max(0, x2t(p.x)), v = snapV(cc, y2v(i, p.y));
   if (S.tool === 'sel') {
     const hp = hitPoint(i, p.x, p.y);
-    if (hp) { S.point = hp; pushUndo(); S.drag = { kind: 'point', i, shift: e.shiftKey, moved: false }; draw(); return; }
+    if (hp) {
+      S.point = hp; pushUndo();
+      S.drag = { kind: 'point', i, shift: e.shiftKey, moved: false, x0: p.x, y0: p.y, t0: t,
+                 base: S.lanes[hp.cc].map(q => ({ t: q.t, v: q.v })) };
+      draw(); return;
+    }
     S.point = null;
     const se = hitSelEdge(cc, p.x);
     if (se) {
@@ -1047,7 +1052,17 @@ window.addEventListener('mousemove', e => {
     const dt = Math.max(-d.r[0], x2t(p.x) - d.t0);
     applyMove(d.base, d.r, d.ccs, dt); d.moved = Math.abs(p.x - d.x0) >= 2;
   }
-  else if (d.kind === 'point') {
+  else if (d.kind === 'point' && !d.moved && !d.shift && Math.abs(p.x - d.x0) > 3 && Math.abs(p.x - d.x0) > Math.abs(p.y - d.y0)) {
+    // Sideways drag on a dot that's part of a jump (several dots close together in time):
+    // move the whole edge instead of the single dot.
+    const cc = S.point.cc, [lo, hi] = C.findCluster(d.base, S.point.idx, 6 / S.view.pps);
+    if (hi > lo) {
+      Object.assign(d, { kind: 'edge', cc, lo, hi, moved: false });
+      S.lanes[cc] = d.base.map(q => ({ t: q.t, v: q.v })); S.point = null;
+      cv.style.cursor = 'ew-resize';
+    }
+  }
+  if (d.kind === 'point') {
     const arr = S.lanes[S.point.cc], k = S.point.idx;
     const v = snapV(S.point.cc, y2v(d.i, p.y));
     if (!d.shift) {
