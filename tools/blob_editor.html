@@ -46,7 +46,15 @@
   #lanesPanel { position:fixed; top:46px; width:230px; max-height:75vh; overflow:auto; background:var(--panel);
                 border:1px solid var(--line); border-radius:8px; padding:6px 0; display:none; z-index:6;
                 box-shadow:0 8px 30px rgba(0,0,0,.5); }
-  #lanesPanel.show { display:block; }
+  #lanesPanel.show, #recentPanel.show { display:block; }
+  #recentPanel { position:fixed; top:46px; width:290px; max-height:75vh; overflow:auto; background:var(--panel);
+                 border:1px solid var(--line); border-radius:8px; padding:6px 0; display:none; z-index:6;
+                 box-shadow:0 8px 30px rgba(0,0,0,.5); }
+  #recentPanel h5 { margin:6px 12px 2px; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
+  #recentPanel .r { padding:5px 12px; cursor:pointer; display:flex; gap:8px; align-items:baseline; }
+  #recentPanel .r:hover { background:#272b33; }
+  #recentPanel .r small { color:var(--dim); margin-left:auto; font-size:11px; }
+  #recentPanel .none { padding:6px 12px; color:var(--dim); }
   #lanesPanel label { display:flex; gap:8px; align-items:center; padding:3px 12px; cursor:pointer; }
   #lanesPanel label:hover { background:#272b33; }
   #lanesPanel small { color:var(--dim); margin-left:auto; }
@@ -59,6 +67,7 @@
   <div class="grp">
     <button id="bOpenDir" title="Open a folder (e.g. Google Drive › blobfiles) and list its recordings">Open folder</button>
     <button id="bOpen" title="Open one .mid file">Open file</button>
+    <button id="bRecent" title="Re-open a recent folder or file">Recent ▾</button>
     <button id="bSave" title="Save over the open file (⌘S)">Save</button>
     <button id="bSaveAs" title="Save under a new name (⇧⌘S)">Save as…</button>
   </div>
@@ -92,11 +101,12 @@
 <div id="main">
   <div id="files"><h3><span id="dirName">Folder</span><button id="bRefresh" title="Re-read the folder">↻</button></h3><div id="flist"></div></div>
   <div id="wrap"><canvas id="cv"></canvas>
-    <div id="empty">Open a Blob recording<br><small>“Open folder” → Google Drive › My Drive › blobfiles,<br>or drop a .mid file here</small></div>
+    <div id="empty"><div>Open a Blob recording<br><small>“Open folder” → Google Drive › My Drive › blobfiles,<br>or “Recent ▾”, or drop a .mid file here</small></div></div>
   </div>
 </div>
 <footer><span id="fTime"></span><span id="fVal"></span><span id="fScope"></span><span id="fInfo"></span></footer>
 <div id="lanesPanel"></div>
+<div id="recentPanel"></div>
 <div id="help">
   <b>Blob recording editor</b> — each lane is one controller, drawn as the value it holds over time.
   Servo lanes: <span style="color:var(--out)">above the line</span> / <span style="color:var(--in)">below the line</span> are the two directions, the dashed line is 64 = stopped.
@@ -116,6 +126,7 @@
   selection or use the arrow keys. Or select the time it should be still and press <b>Stop servos</b>.
   Cut time and Paste insert always shift every lane so they stay in step.
   If you copy one lane and pick one other lane, Paste puts it on that lane.
+  <b>Recent ▾</b> re-opens folders and files from earlier visits (Chrome asks once to allow access again).
   <h4>Save</h4>
   Save writes straight back into the folder. Drive keeps old versions (right-click › File information › Manage versions).
   On the iPad, type the name in PLAY and press SET to load the new version.
@@ -634,12 +645,93 @@ function loadData(buf, name, handle) {
 const hasFS = 'showOpenFilePicker' in window;
 function okToDiscard() { return !S.dirty || confirm('Discard unsaved changes to ' + S.name + '?'); }
 
+// ── recent folders / files (handles kept in IndexedDB; Chrome asks to re-allow access) ──
+const RECENT_MAX = 8;
+function idb() {
+  return new Promise((ok, bad) => {
+    const r = indexedDB.open('blob-editor', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error);
+  });
+}
+async function kvGet(k) {
+  const db = await idb();
+  return new Promise(ok => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => ok(q.result); q.onerror = () => ok(undefined); });
+}
+async function kvSet(k, v) {
+  const db = await idb();
+  return new Promise(ok => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = ok; t.onerror = ok; });
+}
+async function addRecent(kind, handle, folder) {
+  if (!handle || !window.indexedDB) return;
+  try {
+    let list = (await kvGet('recent')) || [];
+    const keep = [];
+    for (const it of list) {
+      if (it.kind === kind && await it.handle.isSameEntry(handle).catch(() => false)) continue;
+      keep.push(it);
+    }
+    keep.unshift({ kind, handle, name: handle.name, folder: folder || null, when: Date.now() });
+    const dirs = keep.filter(i => i.kind === 'dir').slice(0, RECENT_MAX);
+    const files = keep.filter(i => i.kind === 'file').slice(0, RECENT_MAX);
+    await kvSet('recent', dirs.concat(files));
+  } catch (e) { console.warn('recent list not saved', e); }
+}
+async function canUse(h) {
+  const opts = { mode: 'readwrite' };
+  if ((await h.queryPermission(opts)) === 'granted') return true;
+  return (await h.requestPermission(opts)) === 'granted';
+}
+async function showRecent(anchor) {
+  const p = $('recentPanel');
+  if (p.classList.toggle('show') === false) return;
+  const r = anchor.getBoundingClientRect();
+  p.style.left = Math.min(r.left, window.innerWidth - 300) + 'px'; p.style.top = (r.bottom + 4) + 'px';
+  $('lanesPanel').classList.remove('show'); $('help').classList.remove('show');
+  const list = window.indexedDB ? ((await kvGet('recent')) || []) : [];
+  p.innerHTML = '';
+  const when = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  [['dir', 'Folders'], ['file', 'Files']].forEach(([kind, title]) => {
+    p.insertAdjacentHTML('beforeend', '<h5>' + title + '</h5>');
+    const items = list.filter(i => i.kind === kind);
+    if (!items.length) { p.insertAdjacentHTML('beforeend', '<div class="none">none yet</div>'); return; }
+    items.forEach(it => {
+      const d = document.createElement('div'); d.className = 'r';
+      d.innerHTML = '<span></span><small></small>';
+      d.firstChild.textContent = (kind === 'dir' ? '📁 ' : '') + it.name.replace(/\.midi?$/i, '');
+      d.lastChild.textContent = (it.folder ? it.folder + ' · ' : '') + when(it.when);
+      d.onclick = () => { p.classList.remove('show'); openRecent(it); };
+      p.appendChild(d);
+    });
+  });
+}
+async function openRecent(it) {
+  if (!okToDiscard()) return;
+  try {
+    if (!(await canUse(it.handle))) return;
+    if (it.kind === 'dir') {
+      await useDir(it.handle);
+    } else {
+      const f = await it.handle.getFile();
+      loadData(await f.arrayBuffer(), f.name, it.handle);
+      addRecent('file', it.handle, it.folder);
+    }
+  } catch (e) { alert('Could not open ' + it.name + ' — it may have been moved or deleted. (' + e.message + ')'); }
+}
+
+async function useDir(h) {
+  S.dirHandle = h;
+  $('files').classList.add('show'); $('dirName').textContent = h.name;
+  addRecent('dir', h);
+  await listDir(); resize();
+}
+
 async function openDir() {
   if (!('showDirectoryPicker' in window)) { alert('Opening a folder needs Google Chrome or Edge. Use “Open file” instead.'); return; }
-  try { S.dirHandle = await window.showDirectoryPicker({ id: 'blobfiles', mode: 'readwrite' }); }
+  let h;
+  try { h = await window.showDirectoryPicker({ id: 'blobfiles', mode: 'readwrite' }); }
   catch (e) { return; }
-  $('files').classList.add('show'); $('dirName').textContent = S.dirHandle.name;
-  await listDir(); resize();
+  await useDir(h);
 }
 async function listDir() {
   if (!S.dirHandle) return;
@@ -662,6 +754,7 @@ async function listDir() {
       if (!okToDiscard()) return;
       const f = await it.h.getFile();
       loadData(await f.arrayBuffer(), it.name, it.h);
+      addRecent('file', it.h, S.dirHandle && S.dirHandle.name);
     };
     box.appendChild(d);
   });
@@ -677,6 +770,7 @@ async function openFile() {
     const [h] = await window.showOpenFilePicker({ id: 'blobfiles', types: [{ description: 'MIDI', accept: { 'audio/midi': ['.mid', '.midi'] } }] });
     const f = await h.getFile();
     loadData(await f.arrayBuffer(), f.name, h);
+    addRecent('file', h);
   } catch (e) { /* cancelled */ }
 }
 $('fileIn').onchange = async e => {
@@ -725,6 +819,7 @@ async function saveAs() {
     download(name.replace(/\.midi?$/i, ''));
   }
   S.name = name; S.dirty = false; refreshUI(); flash('Saved ' + name); listDir();
+  if (S.fileHandle) addRecent('file', S.fileHandle, S.dirHandle && S.dirHandle.name);
 }
 let flashT;
 function flash(msg) { $('fInfo').innerHTML = '<b style="color:var(--out)">' + msg + '</b>'; clearTimeout(flashT); flashT = setTimeout(refreshUI, 2500); }
@@ -979,6 +1074,8 @@ window.addEventListener('keydown', e => {
 
 $('bOpenDir').onclick = () => { if (okToDiscard()) openDir(); };
 $('bOpen').onclick = openFile;
+$('bRecent').onclick = e => showRecent(e.currentTarget);
+if (!hasFS) $('bRecent').style.display = 'none';
 $('bSave').onclick = save; $('bSaveAs').onclick = saveAs;
 $('tSel').onclick = () => setTool('sel'); $('tDraw').onclick = () => setTool('draw'); $('tLine').onclick = () => setTool('line');
 $('bUndo').onclick = undo; $('bRedo').onclick = redo;
@@ -990,11 +1087,12 @@ $('bHelp').onclick = () => $('help').classList.toggle('show');
 $('bRefresh').onclick = listDir;
 $('bLanes').onclick = e => {
   const p = $('lanesPanel'), r = e.target.getBoundingClientRect();
-  p.style.left = Math.min(r.left, window.innerWidth - 240) + 'px';
+  p.style.left = Math.min(r.left, window.innerWidth - 240) + 'px'; p.style.top = (r.bottom + 4) + 'px';
   p.classList.toggle('show'); $('help').classList.remove('show');
 };
 document.addEventListener('mousedown', e => {
   if (!e.target.closest('#lanesPanel') && e.target.id !== 'bLanes') $('lanesPanel').classList.remove('show');
+  if (!e.target.closest('#recentPanel') && e.target.id !== 'bRecent') $('recentPanel').classList.remove('show');
 });
 
 wrap.addEventListener('dragover', e => e.preventDefault());
@@ -1006,6 +1104,7 @@ wrap.addEventListener('drop', async e => {
   if (item && item.getAsFileSystemHandle) { try { h = await item.getAsFileSystemHandle(); } catch (_) {} }
   const f = h && h.kind === 'file' ? await h.getFile() : e.dataTransfer.files[0];
   if (f) loadData(await f.arrayBuffer(), f.name, h && h.kind === 'file' ? h : null);
+  if (f && h && h.kind === 'file') addRecent('file', h);
 });
 window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
 new ResizeObserver(resize).observe(wrap);

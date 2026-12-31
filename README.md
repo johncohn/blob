@@ -335,7 +335,8 @@ on every push to `main`). Or locally: `open -a "Google Chrome" tools/blob_editor
 Safari/Firefox can open a file but can't save in place — Save downloads a copy instead.
 1. **Open folder** → Google Drive › My Drive › **blobfiles** (needs Google Drive for desktop
    signed in). Recordings are listed newest first; click one to open it. **Open file** or
-   dropping a `.mid` on the page also works.
+   dropping a `.mid` on the page also works. **Recent ▾** re-opens folders and files from
+   earlier visits (Chrome asks once per visit to allow access again).
 2. Each controller is a lane labelled like the iPad (1 NW … 9 SE, BLOW HI, RATE, …). Servo
    lanes are drawn around the dashed 64 = stopped line: green above, orange below.
 3. Scroll/swipe to move in time, ⌘-scroll or pinch to zoom, **F** fits, click the ruler to
