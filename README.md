@@ -327,10 +327,12 @@ so you can press PLAY immediately without retyping.
 ```
 
 ### Editing a recording (tools/blob_editor.html)
-A single-page editor that runs in Chrome; nothing to install, nothing leaves the Mac.
-```bash
-open -a "Google Chrome" tools/blob_editor.html
-```
+A single-page editor that runs in Chrome (or Edge); nothing to install, and files never
+leave your computer — the page reads and writes them locally.
+
+**Online:** <https://johncohn.github.io/blob/tools/blob_editor.html> (GitHub Pages, updates
+on every push to `main`). Or locally: `open -a "Google Chrome" tools/blob_editor.html`.
+Safari/Firefox can open a file but can't save in place — Save downloads a copy instead.
 1. **Open folder** → Google Drive › My Drive › **blobfiles** (needs Google Drive for desktop
    signed in). Recordings are listed newest first; click one to open it. **Open file** or
    dropping a `.mid` on the page also works.
