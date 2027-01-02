@@ -311,6 +311,25 @@ page, next to `-`):
 - Press **SET**. The field then shows the full name of the file it loaded, so you can
   check it's the right one. A **?** in front means nothing matched; try a different piece.
 
+**Picking a file from a list** (LIST button, right of SET — *new, not yet tested on an iPad*):
+1. Tap **LIST**. A panel covers the compass with up to 10 recordings, newest first; the
+   loaded one has `>` in front. It also pulls anything new or edited from Drive (a few
+   seconds) and updates the list.
+2. **◀ PREV / NEXT ▶** page through; **CLOSE** closes without loading.
+3. Tap a name: the Pi loads it, the PLAY field shows the name, and the panel closes.
+   Press PLAY.
+
+OSC only (Ben's iPad setup). On an iPad connected by MIDI alone the rows stay empty; type
+the name instead. OSC messages: iPad → Pi `/blob/files/open`, `/blob/files/prev`,
+`/blob/files/next`, `/blob/files/pick/{row}` (float, acts on press); Pi → iPad
+`/blob/files/row/{0-9}` and `/blob/files/info` (strings). Row count = `FILE_ROWS` in both
+`blob_monitor.py` and `touchosc_gen.py`.
+
+**Bench test next visit:** deploy `blob_monitor.py`, load the new `.tosc`, then check:
+LIST fills the rows; PREV/NEXT page; tapping a row loads that file and closes the panel;
+touching the panel's empty area does **not** move a servo pad underneath it; SET and
+typing still work.
+
 **Transport buttons:**
 - **RECORD** toggle → starts/stops recording; auto-saves on stop
 - **PLAY** toggle → plays loaded recording, loops continuously
@@ -508,9 +527,8 @@ Found by reading the code; none are fixed yet.
 - **Named recordings are invisible to two fallbacks.** `load_latest()` (PLAY with nothing
   loaded) and the Pi keyboard `[L]` picker only look at `blob_*.mid`, so a fresh boot +
   PLAY picks the newest *timestamped* file, not `latest.mid` or a named one.
-- **No file list on the iPad.** TouchOSC can't show which recordings exist; type a name
-  (prefix or any part of it) into the PLAY field and press SET — it shows the matched name, or
-  `?name` if nothing matched. The only browser is the Pi keyboard `[L]` picker (on the Mac,
-  `tools/blob_editor.html` lists the Drive folder). Planned: ◀ / ▶
-  buttons beside PLAY that step through recordings, newest first.
+- **iPad file list (LIST button) written but not yet tested** (2027-01-02). Needs both the
+  new `blob_monitor.py` deployed to the Pi and the new `blob_surface_compass.tosc` loaded on
+  the iPad; see "Picking a file from a list" above. Works only on OSC-connected iPads (Ben's);
+  on a MIDI-only iPad type the name as before.
 - **OSC peers are never forgotten** — every IP that ever sent OSC keeps getting feedback.

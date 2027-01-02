@@ -10,7 +10,8 @@ Kinetic art piece: iPad TouchOSC → Pi Zero 2 W (`blob_monitor.py`) → Feather
   `aconnect -l` every 2 s and wires rtpmidid ports ↔ RtMidiIn / BlobFeedback),
   heartbeat CC63, M4 reconnect, playback (`_play_fn`), OLED, rclone Drive sync
   (`gdrive:` = the user's `blobfiles` folder; SET on the PLAY name fetches matching files
-  first via `_fetch_then_load`, off the OSC thread). No file list in TouchOSC yet.
+  first via `_fetch_then_load`, off the OSC thread). iPad file picker (LIST panel,
+  `/blob/files/*` OSC, `_files_osc`) is written but untested on an iPad.
   Headless when stdin isn't a TTY (systemd); curses UI otherwise.
 - `benmidi_v7/touchosc_gen.py --compass` regenerates `blob_surface_compass.tosc`
   (zlib-compressed XML). Servo direction = `invert` in `compass_items`. XY-pad Lua lives

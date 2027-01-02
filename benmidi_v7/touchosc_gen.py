@@ -184,6 +184,11 @@ def osc_cc(parent, cc, key='x', invert=False):
     """Add an OSC message /blob/cc/{cc} carrying value key as float 0-1.
     Uses OSC connection 1 — Ben enters the Pi's IP there; no mDNS needed.
     invert=True sends 1-value, matching midi_cc(invert=True)."""
+    osc_path(parent, f'/blob/cc/{cc}', key, invert)
+
+
+def osc_path(parent, path, key='x', invert=False):
+    """OSC message `path` carrying value `key` as float 0-1 (see osc_cc)."""
     osc = ET.SubElement(parent, 'osc')
     ET.SubElement(osc, 'enabled').text     = '1'
     ET.SubElement(osc, 'send').text        = '1'
@@ -196,7 +201,7 @@ def osc_cc(parent, cc, key='x', invert=False):
     part = ET.SubElement(ET.SubElement(osc, 'path'), 'partial')
     ET.SubElement(part, 'type').text       = 'CONSTANT'
     ET.SubElement(part, 'conversion').text = 'STRING'
-    ET.SubElement(part, 'value').text      = f'/blob/cc/{cc}'
+    ET.SubElement(part, 'value').text      = path
     ET.SubElement(part, 'scaleMin').text   = '0'
     ET.SubElement(part, 'scaleMax').text   = '1'
     arg = ET.SubElement(ET.SubElement(osc, 'arguments'), 'partial')
@@ -242,10 +247,10 @@ def midi_cc(parent, cc, channel=MIDI_CH, key='x', invert=False):
     ET.SubElement(mv3, 'scaleMin').text = '127' if invert else '0'
     ET.SubElement(mv3, 'scaleMax').text = '0'   if invert else '127'
 
-def osc_text(parent, path):
+def osc_text(parent, path, send=True):
     osc = ET.SubElement(parent, 'osc')
     ET.SubElement(osc, 'enabled').text     = '1'
-    ET.SubElement(osc, 'send').text        = '1'
+    ET.SubElement(osc, 'send').text        = '1' if send else '0'
     ET.SubElement(osc, 'receive').text     = '1'
     ET.SubElement(osc, 'feedback').text    = '0'
     ET.SubElement(osc, 'connections').text = '00001'
@@ -691,6 +696,120 @@ def text_input_trigger(parent, name, x, y, w, h, receiver_name, label='SET'):
     val_text(lva, label)
 
 
+def button_caption(parent, name, x, y, w, h, text, size=14):
+    """Non-interactive caption drawn over a button (touches pass to the button)."""
+    _, pr, va, _, _ = node(parent, 'LABEL', name)
+    prop_frame(pr, x, y, w, h)
+    prop_color(pr, 1.0, 1.0, 1.0)
+    prop_i(pr, 'textSize', size)
+    prop_i(pr, 'textAlignH', 2)
+    prop_b(pr, 'background', False)
+    prop_b(pr, 'outline', False)
+    prop_b(pr, 'interactive', False)
+    val_text(va, text)
+
+
+FILE_ROWS = 10   # must match FILE_ROWS in blob_monitor.py
+
+_SHOW_FILES = ('function onValueChanged(key)\n'
+               '  if key == "x" and self.values.x > 0 then\n'
+               '    local p = root:findByName("files_panel", true)\n'
+               '    if p then p.visible = true end\n'
+               '  end\n'
+               'end')
+_HIDE_FILES = ('function onValueChanged(key)\n'
+               '  if key == "x" and self.values.x == 0 then\n'
+               '    local p = root:findByName("files_panel", true)\n'
+               '    if p then p.visible = false end\n'
+               '  end\n'
+               'end')
+
+
+def list_button(parent, name, x, y, w, h):
+    """Opens the file picker: shows files_panel and asks the Pi for the list (OSC)."""
+    _, pr, va, me, _ = node(parent, 'BUTTON', name)
+    prop_frame(pr, x, y, w, h)
+    prop_color(pr, 0.22, 0.50, 0.85)
+    prop_i(pr, 'buttonType', 0)
+    prop_b(pr, 'outline', True)
+    prop_s(pr, 'script', _SHOW_FILES)
+    val_x(va, 0.0)
+    osc_path(me, '/blob/files/open')
+    button_caption(parent, f'{name}_lbl', x, y, w, h, 'LIST', size=11)
+
+
+def files_panel(parent, x, y, w, h):
+    """Hidden overlay listing recordings. The Pi fills the rows over OSC
+    (/blob/files/row/{i}, /blob/files/info); tapping a row sends
+    /blob/files/pick/{i}, loads that file and closes the panel.
+    OSC only — on a MIDI-only iPad the rows stay empty."""
+    _, gpr, _, _, g = node(parent, 'GROUP', 'files_panel')
+    prop_frame(gpr, x, y, w, h)
+    prop_b(gpr, 'visible', False)
+    prop_b(gpr, 'background', False)
+    prop_b(gpr, 'outline', False)
+    # interactive backdrop: swallows touches so servo pads underneath don't move
+    _, bpr, _, _, _ = node(g, 'BOX', 'files_bg')
+    prop_frame(bpr, 0, 0, w, h)
+    prop_color(bpr, 0.06, 0.06, 0.08)
+    prop_b(bpr, 'outline', True)
+    prop_b(bpr, 'interactive', True)
+    prop_b(bpr, 'grabFocus', True)
+    label(g, 'files_title', 16, 10, w // 2, 30, 'RECORDINGS — tap one to load',
+          size=15, align=1)
+    _, ipr, iva, ime, _ = node(g, 'LABEL', 'files_info')
+    prop_frame(ipr, w // 2, 10, w // 2 - 16, 30)
+    prop_color(ipr, 0.6, 0.6, 0.6)
+    prop_i(ipr, 'textSize', 13)
+    prop_i(ipr, 'textAlignH', 3)
+    prop_b(ipr, 'background', False)
+    prop_b(ipr, 'outline', False)
+    prop_b(ipr, 'interactive', False)
+    val_text(iva, 'asking the Pi…')
+    osc_text(ime, '/blob/files/info', send=False)
+
+    RY, RH, RG = 50, 44, 6
+    for i in range(FILE_ROWS):
+        ry = RY + i * (RH + RG)
+        _, rpr, rva, rme, _ = node(g, 'BUTTON', f'file_row{i}')
+        prop_frame(rpr, 16, ry, w - 32, RH)
+        prop_color(rpr, 0.20, 0.28, 0.40)
+        prop_i(rpr, 'buttonType', 0)
+        prop_b(rpr, 'outline', True)
+        prop_s(rpr, 'script', _HIDE_FILES)
+        val_x(rva, 0.0)
+        osc_path(rme, f'/blob/files/pick/{i}')
+        _, lpr, lva, lme, _ = node(g, 'LABEL', f'file_name{i}')
+        prop_frame(lpr, 28, ry, w - 56, RH)
+        prop_color(lpr, 1.0, 1.0, 1.0)
+        prop_i(lpr, 'textSize', 18)
+        prop_i(lpr, 'textAlignH', 1)
+        prop_b(lpr, 'background', False)
+        prop_b(lpr, 'outline', False)
+        prop_b(lpr, 'interactive', False)
+        val_text(lva, '')
+        osc_text(lme, f'/blob/files/row/{i}', send=False)
+
+    by = RY + FILE_ROWS * (RH + RG) + 10
+    bh = h - by - 14
+    bw = (w - 32 - 2 * 12) // 3
+    for j, (nm, cap, path) in enumerate([('files_prev', '◀  PREV', '/blob/files/prev'),
+                                         ('files_next', 'NEXT  ▶', '/blob/files/next'),
+                                         ('files_close', 'CLOSE', None)]):
+        bx = 16 + j * (bw + 12)
+        _, bp, bv, bm_, _ = node(g, 'BUTTON', nm)
+        prop_frame(bp, bx, by, bw, bh)
+        prop_color(bp, *((0.55, 0.20, 0.20) if path is None else (0.22, 0.50, 0.85)))
+        prop_i(bp, 'buttonType', 0)
+        prop_b(bp, 'outline', True)
+        val_x(bv, 0.0)
+        if path:
+            osc_path(bm_, path)
+        else:
+            prop_s(bp, 'script', _HIDE_FILES)
+        button_caption(g, f'{nm}_lbl', bx, by, bw, bh, cap, size=16)
+
+
 def conn_indicator(parent, name, x, y, w=28, h=28):
     """Small LED dot: grey when Pi is offline, green when Pi heartbeat (CC63) arrives."""
     script = (
@@ -1128,13 +1247,17 @@ def build_compass_layout():
 
     # Row 3: PLAY + filename display + SET button  (anchored at y_rec, same as RECORD)
     TXX_R = RX + RBW + 8
-    TXW_R = RW - RBW - 8 - SET_W - 4
+    TXW_R = RW - RBW - 8 - 2 * (SET_W + 4)
     button(cv, 'play', RX, y_rec, RBW, BH2, CC_PLAY,
            toggle=True, rgb=(0.10, 0.70, 0.20), osc=True)
     label(cv,  'lbl_play', RX, y_rec+BH2+2, RBW, LBLH, 'PLAY', size=10, align=2)
     text_input(cv, 'play_filename', TXX_R, y_rec, TXW_R, BH2, '/blob/play/filename')
     text_input_trigger(cv, 'play_set', TXX_R + TXW_R + 4, y_rec, SET_W, BH2,
                        'play_filename', 'SET')
+    list_button(cv, 'play_list', TXX_R + TXW_R + 4 + SET_W + 4, y_rec, SET_W, BH2)
+
+    # File picker overlay (hidden until LIST): covers the compass area
+    files_panel(cv, 24, 40, C_W - 48, 660)
 
     import_keyboard_widget(cv)
 
@@ -1178,6 +1301,7 @@ def main():
         print(f'  {name:16s}: CC {cc}')
     print()
     print('OSC:  /blob/record/filename  /blob/play/filename')
+    print('      /blob/files/open|prev|next|pick/{i}  ← /blob/files/row/{i} /blob/files/info')
 
 
 if __name__ == '__main__':

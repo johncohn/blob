@@ -123,4 +123,34 @@ m6._osc_handle(_oscs("/blob/play/filename","bens_spiral"), "10.0.0.9")
 assert time.time()-t0 < 0.2, "OSC handler blocked on Drive"
 time.sleep(1.3); assert m6.filename.endswith("bens_spiral.mid"), "loaded after fetch"
 bm.subprocess.run,bm.shutil.which=o_run,o_which
+# File picker: LIST → rows newest first, paging, tap a row → loads that file
+import os, struct
+ft=Path(tempfile.mkdtemp()); bm.REC_DIR=ft
+for k in range(23):
+    _mkmid(ft/f"take_{k:02d}.mid", 10+k); os.utime(ft/f"take_{k:02d}.mid", (1000+k, 1000+k))
+_mkmid(ft/"latest.mid", 1)
+def _oscf(addr, v=1.0):
+    pad=lambda b: b+b"\0"*(4-len(b)%4)
+    return pad(addr.encode())+pad(b",f")+struct.pack(">f", v)
+sent=[]
+bm.shutil.which=lambda x: None          # no rclone: skip the Drive refresh
+m7=make(); m7._send_osc_string=lambda path, t: sent.append((path, t))
+m7._osc_handle(_oscf("/blob/files/open"), "10.0.0.9")
+rows=dict(sent)
+assert rows["/blob/files/row/0"]=="take_22" and rows["/blob/files/row/9"]=="take_13", rows
+assert rows["/blob/files/info"]=="page 1/3 · 23 files", rows
+sent.clear(); m7._osc_handle(_oscf("/blob/files/next", 0.0), "10.0.0.9")   # release: ignored
+assert not sent, sent
+for _ in range(5): m7._osc_handle(_oscf("/blob/files/next"), "10.0.0.9")  # clamps at last page
+rows=dict(sent)
+assert rows["/blob/files/row/0"]=="take_02" and rows["/blob/files/row/3"]=="" , rows
+assert rows["/blob/files/info"]=="page 3/3 · 23 files", rows
+m7._osc_handle(_oscf("/blob/files/prev"), "10.0.0.9")
+sent.clear(); m7._osc_handle(_oscf("/blob/files/pick/4"), "10.0.0.9")   # page 2, row 4
+time.sleep(0.3)
+assert m7.filename.endswith("take_08.mid") and any(e["val"]==18 for e in m7.events), m7.filename
+assert ("/blob/play/filename", "take_08") in sent, sent
+m7._osc_handle(_oscf("/blob/files/pick/12"), "10.0.0.9")               # bad row: ignored
+m7._send_file_page(); assert dict(sent)["/blob/files/row/4"]=="> take_08", "loaded marked"
+bm.shutil.which=o_which; bm.REC_DIR=tmp
 print("ALL MONITOR TESTS PASSED")

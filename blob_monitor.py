@@ -56,6 +56,7 @@ except ImportError:
 MIDI_CH      = 0    # 0-based → MIDI channel 1 (0xB0); M4 expects ch1 for servo CCs
 MIDI_CH_FB   = 1    # 0-based → MIDI channel 2 (0xB1); TouchOSC listens on ch2
 OSC_IN_PORT  = 8000 # Pi listens for OSC from iPads (no mDNS needed, pure unicast)
+FILE_ROWS = 10      # rows in the iPad LIST panel
 OSC_OUT_PORT = 9000 # Pi sends OSC feedback back to iPads
 CC_HALT      = 36
 CC_RETRACT   = 37
@@ -300,6 +301,12 @@ class BlobMonitor:
                 # background: a slow Drive fetch must never stall OSC/servo handling
                 threading.Thread(target=self._fetch_then_load, args=(name,),
                                  daemon=True).start()
+            return
+
+        if path.startswith('/blob/files/'):
+            pressed = (float(args[0]) > 0.5) if args and isinstance(args[0], (int, float)) else True
+            if pressed:
+                self._files_osc(path[len('/blob/files/'):])
             return
 
         if path.startswith('/blob/cc/'):
@@ -887,6 +894,83 @@ class BlobMonitor:
         except Exception as e:
             with self.lock:
                 self._sep(f"Drive skip ({type(e).__name__}) — using local copy")
+
+    # ── File picker (iPad LIST panel; OSC only) ─────────────────────────────
+    # iPad → Pi: /blob/files/open, /blob/files/prev, /blob/files/next,
+    #            /blob/files/pick/{row}   (float arg; acts on press, > 0.5)
+    # Pi → iPad: /blob/files/row/{0..FILE_ROWS-1} <name>, /blob/files/info <text>
+
+    def _file_names(self):
+        """Recordings newest first (by file time), names without .mid."""
+        files = [f for f in REC_DIR.glob("*.mid") if f.stem != "latest"]
+        files.sort(key=lambda f: (f.stat().st_mtime, f.name), reverse=True)
+        return [f.stem for f in files]
+
+    def _files_osc(self, cmd):
+        if cmd == "open":
+            with self.lock:
+                self._file_list = self._file_names()
+                self._file_page = 0
+            self._send_file_page()
+            # then pull anything new or edited from Drive, off the OSC thread
+            threading.Thread(target=self._files_refresh, daemon=True).start()
+        elif cmd in ("prev", "next"):
+            with self.lock:
+                lst = getattr(self, "_file_list", [])
+                pages = max(1, -(-len(lst) // FILE_ROWS))
+                pg = getattr(self, "_file_page", 0) + (1 if cmd == "next" else -1)
+                self._file_page = max(0, min(pages - 1, pg))
+            self._send_file_page()
+        elif cmd.startswith("pick/"):
+            try:
+                row = int(cmd[len("pick/"):])
+            except ValueError:
+                return
+            with self.lock:
+                lst = getattr(self, "_file_list", [])
+                i = getattr(self, "_file_page", 0) * FILE_ROWS + row
+                name = lst[i] if 0 <= row < FILE_ROWS and i < len(lst) else None
+            if name:
+                self._send_osc_string('/blob/play/filename', name)
+                threading.Thread(target=self._fetch_then_load, args=(name,),
+                                 daemon=True).start()
+
+    def _files_refresh(self, timeout=20):
+        if not shutil.which("rclone"):
+            return
+        try:
+            r = subprocess.run(["rclone", "copy", "gdrive:", str(REC_DIR), "--max-depth", "1",
+                                "--include", "*.mid"],
+                               capture_output=True, text=True, timeout=timeout)
+            if r.returncode != 0:
+                return
+        except Exception:
+            return
+        with self.lock:
+            cur = getattr(self, "_file_list", [])
+            new = self._file_names()
+            if new == cur:
+                return
+            # keep the same first name on screen if it's still there
+            first = cur[getattr(self, "_file_page", 0) * FILE_ROWS] if cur else None
+            self._file_list = new
+            self._file_page = (new.index(first) // FILE_ROWS) if first in new else 0
+        self._send_file_page()
+
+    def _send_file_page(self):
+        with self.lock:
+            lst = list(getattr(self, "_file_list", []))
+            pg = getattr(self, "_file_page", 0)
+            loaded = Path(self.filename).stem if self.filename else ""
+        pages = max(1, -(-len(lst) // FILE_ROWS))
+        rows = lst[pg * FILE_ROWS:(pg + 1) * FILE_ROWS]
+        for r in range(FILE_ROWS):
+            txt = rows[r] if r < len(rows) else ""
+            if txt and txt == loaded:
+                txt = "> " + txt
+            self._send_osc_string(f'/blob/files/row/{r}', txt)
+        info = (f"page {pg + 1}/{pages} · {len(lst)} files" if lst else "no recordings")
+        self._send_osc_string('/blob/files/info', info)
 
     def _fetch_then_load(self, name):
         self._gdrive_fetch(name)
