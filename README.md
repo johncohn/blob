@@ -304,6 +304,13 @@ File extensions (`.mid`) are handled automatically — never type them.
 4. If the name shows `?name`, no matching file was found
 5. Press PLAY
 
+**Typing names without underscores** (the underscore is hidden on the keyboard's symbols
+page, next to `-`):
+- **Type spaces instead.** `blob 20261228 201603` loads `blob_20261228_201603`.
+- **Or type just part of the name.** The last few digits are usually enough: `201603`.
+- Press **SET**. The field then shows the full name of the file it loaded, so you can
+  check it's the right one. A **?** in front means nothing matched; try a different piece.
+
 **Transport buttons:**
 - **RECORD** toggle → starts/stops recording; auto-saves on stop
 - **PLAY** toggle → plays loaded recording, loops continuously
